@@ -16,14 +16,17 @@ COPY internal/ ./internal/
 COPY --from=frontend-builder /src/internal/web/dist ./internal/web/dist
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/muse-multi-web ./cmd/server
 
-# Stage 3: Minimal non-root runtime image (~25 MB)
+# Stage 3: Minimal runtime image (~30 MB) with curl + su-exec for Coolify volume permissions
 FROM alpine:3.21
-RUN apk add --no-cache ca-certificates tzdata wget \
+RUN apk add --no-cache ca-certificates tzdata wget curl su-exec \
     && addgroup -S muse && adduser -S -G muse muse \
     && mkdir -p /app/data && chown -R muse:muse /app
 
 WORKDIR /app
 COPY --from=go-builder /out/muse-multi-web /usr/local/bin/muse-multi-web
+
+RUN printf '#!/bin/sh\nset -e\nDATA_PATH="${DATA_DIR:-/app/data}"\nmkdir -p "$DATA_PATH"\nchown -R muse:muse "$DATA_PATH" 2>/dev/null || true\nexec su-exec muse /usr/local/bin/muse-multi-web "$@"\n' > /usr/local/bin/entrypoint.sh \
+    && chmod +x /usr/local/bin/entrypoint.sh
 
 ENV APP_PORT=8080 \
     APP_ENV=production \
@@ -32,10 +35,8 @@ ENV APP_PORT=8080 \
     SYNC_INTERVAL_SECONDS=300
 
 EXPOSE 8080
-VOLUME ["/app/data"]
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:8080/api/health || exit 1
+HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=5 \
+  CMD curl -fsS "http://127.0.0.1:${APP_PORT:-8080}/api/health" || exit 1
 
-USER muse
-ENTRYPOINT ["/usr/local/bin/muse-multi-web"]
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

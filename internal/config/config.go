@@ -32,29 +32,32 @@ func Load(envPath string) (*Config, error) {
 		}
 	}
 
-	appEnv := strings.TrimSpace(getEnvDefault("APP_ENV", "production"))
-	port := getEnvInt("APP_PORT", 8080)
+	appEnv := getEnvDefault("APP_ENV", "production")
+	port := getEnvInt("APP_PORT", 0)
+	if port == 0 {
+		port = getEnvInt("PORT", 8080)
+	}
 	if port <= 0 || port > 65535 {
 		return nil, fmt.Errorf("invalid APP_PORT: %d", port)
 	}
 
-	dataDir := strings.TrimSpace(getEnvDefault("DATA_DIR", "./data"))
+	dataDir := getEnvDefault("DATA_DIR", "./data")
 	if dataDir == "" {
 		dataDir = "./data"
 	}
 
-	adminUser := strings.TrimSpace(getEnvDefault("ADMIN_USERNAME", "admin"))
+	adminUser := getEnvDefault("ADMIN_USERNAME", "admin")
 	if adminUser == "" {
 		return nil, errors.New("ADMIN_USERNAME must not be empty")
 	}
 
-	rawAdminHash := strings.TrimSpace(os.Getenv("ADMIN_PASSWORD_HASH"))
+	rawAdminHash := cleanEnv("ADMIN_PASSWORD_HASH")
 	if rawAdminHash == "" {
-		rawAdminHash = strings.TrimSpace(os.Getenv("ADMIN_PASSWORD_HASH_B64"))
+		rawAdminHash = cleanEnv("ADMIN_PASSWORD_HASH_B64")
 	}
 	adminHash := crypto.NormalizePasswordHash(rawAdminHash)
-	vaultKey := strings.TrimSpace(os.Getenv("VAULT_ENCRYPTION_KEY"))
-	sessionSecret := strings.TrimSpace(os.Getenv("SESSION_SECRET"))
+	vaultKey := cleanEnv("VAULT_ENCRYPTION_KEY")
+	sessionSecret := cleanEnv("SESSION_SECRET")
 
 	if isMissingOrPlaceholder(adminHash) {
 		return nil, errors.New("ADMIN_PASSWORD_HASH (or ADMIN_PASSWORD_HASH_B64) is missing or placeholder; generate one with -hash-password-b64")
@@ -78,7 +81,7 @@ func Load(envPath string) (*Config, error) {
 	}
 
 	cookieSecure := appEnv == "production"
-	if rawSecure := strings.TrimSpace(os.Getenv("COOKIE_SECURE")); rawSecure != "" {
+	if rawSecure := cleanEnv("COOKIE_SECURE"); rawSecure != "" {
 		parsed, err := strconv.ParseBool(rawSecure)
 		if err != nil {
 			return nil, fmt.Errorf("invalid COOKIE_SECURE value: %w", err)
@@ -107,15 +110,23 @@ func isMissingOrPlaceholder(val string) bool {
 	return strings.HasPrefix(upper, "CHANGE_ME")
 }
 
+func cleanEnv(key string) string {
+	val := strings.TrimSpace(os.Getenv(key))
+	if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
+		val = strings.TrimSpace(val[1 : len(val)-1])
+	}
+	return val
+}
+
 func getEnvDefault(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
+	if v := cleanEnv(key); v != "" {
 		return v
 	}
 	return fallback
 }
 
 func getEnvInt(key string, fallback int) int {
-	raw := strings.TrimSpace(os.Getenv(key))
+	raw := cleanEnv(key)
 	if raw == "" {
 		return fallback
 	}
