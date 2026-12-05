@@ -8,31 +8,34 @@ import (
 	"strings"
 
 	"muse-multi-web/internal/auth"
+	"muse-multi-web/internal/browser"
 	"muse-multi-web/internal/config"
 	"muse-multi-web/internal/db"
 	"muse-multi-web/internal/muse"
 	"muse-multi-web/internal/web"
 )
 
-// Server wires together HTTP handlers, auth middleware, reverse proxy, and embedded SPA assets.
+// Server wires together HTTP handlers, auth middleware, Remote Chromium VNC workspace, and embedded SPA assets.
 type Server struct {
-	cfg    *config.Config
-	store  *db.Store
-	auth   *auth.Manager
-	syncer *muse.Syncer
-	proxy  *muse.ProxyHandler
-	client *muse.Client
+	cfg        *config.Config
+	store      *db.Store
+	auth       *auth.Manager
+	syncer     *muse.Syncer
+	proxy      *muse.ProxyHandler
+	client     *muse.Client
+	browserMgr *browser.Manager
 }
 
 // NewServer creates a fully configured HTTP handler tree.
-func NewServer(cfg *config.Config, store *db.Store, authMgr *auth.Manager, syncer *muse.Syncer, client *muse.Client) http.Handler {
+func NewServer(cfg *config.Config, store *db.Store, authMgr *auth.Manager, syncer *muse.Syncer, client *muse.Client, browserMgr *browser.Manager) http.Handler {
 	s := &Server{
-		cfg:    cfg,
-		store:  store,
-		auth:   authMgr,
-		syncer: syncer,
-		proxy:  muse.NewProxyHandler(store, syncer),
-		client: client,
+		cfg:        cfg,
+		store:      store,
+		auth:       authMgr,
+		syncer:     syncer,
+		proxy:      muse.NewProxyHandler(store, syncer),
+		client:     client,
+		browserMgr: browserMgr,
 	}
 
 	mux := http.NewServeMux()
@@ -60,8 +63,16 @@ func NewServer(cfg *config.Config, store *db.Store, authMgr *auth.Manager, synce
 	protectedAPI.HandleFunc("GET /api/settings", s.handleGetSettings)
 	protectedAPI.HandleFunc("PUT /api/settings", s.handleUpdateSettings)
 
+	// Remote Chromium Workspace + noVNC endpoints
+	protectedAPI.HandleFunc("GET /api/workspace/status", s.handleWorkspaceStatus)
+	protectedAPI.HandleFunc("POST /api/workspace/stop", s.handleWorkspaceStop)
+	protectedAPI.HandleFunc("POST /api/workspace/{id}/start", s.handleWorkspaceStart)
+	protectedAPI.HandleFunc("POST /api/workspace/{id}/action", s.handleWorkspaceAction)
+	protectedAPI.Handle("/api/workspace/vnc", browserMgr.VNCWebSocketHandler())
+
 	mux.Handle("/api/", s.auth.RequireAuth(protectedAPI))
 	mux.Handle("/proxy/", s.auth.RequireAuth(s.proxy))
+	mux.Handle("/vnc-static/", s.auth.RequireAuth(http.StripPrefix("/vnc-static/", http.FileServer(http.Dir(browserMgr.NoVNCDir())))))
 	mux.Handle("/", s.spaHandler())
 
 	return auth.SecurityHeaders(mux)
@@ -83,7 +94,7 @@ func (s *Server) spaHandler() http.Handler {
 	fileServer := http.FileServer(http.FS(distFS))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/proxy/") {
+		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/proxy/") || strings.HasPrefix(r.URL.Path, "/vnc-static/") {
 			http.NotFound(w, r)
 			return
 		}
@@ -101,7 +112,6 @@ func (s *Server) spaHandler() http.Handler {
 			return
 		}
 
-		// SPA fallback to index.html for client-side routes
 		data, readErr := fs.ReadFile(distFS, "index.html")
 		if readErr != nil {
 			http.Error(w, "Frontend assets not built", http.StatusServiceUnavailable)
@@ -124,7 +134,7 @@ func writeError(w http.ResponseWriter, status int, message string) {
 }
 
 func decodeJSONBody(r *http.Request, dst any) error {
-	r.Body = http.MaxBytesReader(nil, r.Body, 1<<20) // 1 MB limit
+	r.Body = http.MaxBytesReader(nil, r.Body, 1<<20)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	return dec.Decode(dst)

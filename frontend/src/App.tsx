@@ -7,7 +7,7 @@ import { LoginPage } from './pages/LoginPage'
 import { MonitorPage } from './pages/MonitorPage'
 import { SessionsPage } from './pages/SessionsPage'
 import { WorkspacePage } from './pages/WorkspacePage'
-import type { AccentId, AccountDTO, AppSettings, CombinedPoolSummary, TelemetrySnapshot } from './types'
+import type { AccentId, AccountDTO, AppSettings, BrowserStatus, CombinedPoolSummary, TelemetrySnapshot } from './types'
 
 export function App() {
   const [authChecked, setAuthChecked] = useState(false)
@@ -17,8 +17,9 @@ export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('accounts')
   const [accounts, setAccounts] = useState<AccountDTO[]>([])
   const [pool, setPool] = useState<CombinedPoolSummary | null>(null)
+  const [browserStatus, setBrowserStatus] = useState<BrowserStatus | null>(null)
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot | null>(null)
-  const [settings, setSettings] = useState<AppSettings>({ sync_interval_seconds: 300, background_sync_enabled: true })
+  const [settings, setSettings] = useState<AppSettings>({ sync_interval_seconds: 300, background_sync_enabled: true, idle_sleep_minutes: 30 })
 
   const [loadingAccounts, setLoadingAccounts] = useState(true)
   const [loadingTelemetry, setLoadingTelemetry] = useState(false)
@@ -43,6 +44,7 @@ export function App() {
       const [accRes, setRes] = await Promise.all([api.listAccounts(), api.getSettings()])
       setAccounts(accRes.accounts)
       setPool(accRes.pool_summary)
+      if (accRes.browser_status) setBrowserStatus(accRes.browser_status)
       setSettings(setRes)
     } catch {
       showToast('Gagal memuat daftar akun dari server.', 'warn')
@@ -268,16 +270,11 @@ export function App() {
           accounts={accounts}
           selectedAccountId={selectedWorkspaceId}
           bestAccountId={pool?.best_account_id || ''}
+          browserStatus={browserStatus}
           syncing={Boolean(selectedWorkspaceId && syncingIds[selectedWorkspaceId])}
           onSelectAccount={(id) => setSelectedWorkspaceId(id)}
           onSyncAccount={handleSyncAccount}
-          onEditAccount={(acc) => {
-            setEditingAccount(acc)
-            setModalOpen(true)
-          }}
-          onRecordOpen={(id) => {
-            api.recordOpen(id).catch(() => {})
-          }}
+          onRefreshAccounts={loadAccountsAndSettings}
           onAddClick={() => {
             setEditingAccount(null)
             setModalOpen(true)
@@ -301,11 +298,8 @@ export function App() {
           accounts={accounts}
           settings={settings}
           syncingIds={syncingIds}
+          onOpenWorkspace={handleOpenWorkspace}
           onSyncAccount={handleSyncAccount}
-          onEditAccount={(acc) => {
-            setEditingAccount(acc)
-            setModalOpen(true)
-          }}
           onResetSession={handleResetSession}
           onSettingsUpdated={(next) => setSettings(next)}
         />

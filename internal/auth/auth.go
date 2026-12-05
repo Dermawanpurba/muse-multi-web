@@ -209,7 +209,9 @@ func SecurityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-		if !strings.HasPrefix(r.URL.Path, "/proxy/") {
+		if strings.HasPrefix(r.URL.Path, "/vnc-static/") {
+			w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+		} else if !strings.HasPrefix(r.URL.Path, "/proxy/") {
 			w.Header().Set("X-Frame-Options", "DENY")
 		}
 		next.ServeHTTP(w, r)

@@ -12,7 +12,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { ACCENT_PRESETS, type AccountDTO } from '../types'
-import { formatDateId } from '../utils/format'
+import { formatBytesId, formatDateId } from '../utils/format'
 
 interface AccountCardProps {
   account: AccountDTO
@@ -40,6 +40,8 @@ export function AccountCard({
   const addUsed = account.usage_quota?.additional_used_percent
   const weeklyCritical = (weeklyUsed ?? 0) >= 90
 
+  const isReady = account.has_profile || account.has_cookies
+
   return (
     <article
       className="card-elevated card-elevated-interactive rounded-3xl overflow-hidden flex flex-col justify-between"
@@ -66,7 +68,7 @@ export function AccountCard({
               )}
             </div>
             <p className="text-xs font-medium mt-0.5 truncate" style={{ color: 'var(--text-muted)' }}>
-              {account.detected_name || (account.has_cookies ? 'Identitas belum terdeteksi' : 'Belum terhubung ke sesi')}
+              {account.detected_name || (isReady ? 'Profil terisolasi siap' : 'Belum login di Workspace')}
             </p>
           </div>
 
@@ -78,7 +80,15 @@ export function AccountCard({
               <ShieldAlert className="w-3 h-3" />
               Expired 401
             </span>
-          ) : account.has_cookies ? (
+          ) : account.is_warm ? (
+            <span
+              className="px-2.5 py-1 rounded-full text-[11px] font-bold flex items-center gap-1 shrink-0"
+              style={{ backgroundColor: '#132B1E', color: '#7BF1A8' }}
+            >
+              <CheckCircle2 className="w-3 h-3" />
+              Warm di RAM
+            </span>
+          ) : isReady ? (
             <span
               className="px-2.5 py-1 rounded-full text-[11px] font-bold flex items-center gap-1 shrink-0"
               style={{ backgroundColor: 'var(--teal-bg)', color: 'var(--teal-ink)' }}
@@ -156,7 +166,11 @@ export function AccountCard({
             style={{ backgroundColor: 'var(--surface-sand)', color: 'var(--text-secondary)' }}
           >
             <KeyRound className="w-3 h-3" />
-            {account.has_cookies ? `${account.cookie_count} Cookie Terenkripsi` : 'Belum Ada Cookie'}
+            {account.has_profile
+              ? `Profil Chromium (${formatBytesId(account.profile_size_bytes)})`
+              : account.has_cookies
+                ? `${account.cookie_count} Cookie Vault`
+                : 'Belum Login'}
           </span>
           {account.vm_state && (
             <span
@@ -206,7 +220,7 @@ export function AccountCard({
         <button
           type="button"
           onClick={() => onSync(account.id)}
-          disabled={syncing || !account.has_cookies}
+          disabled={syncing || !isReady}
           aria-label={`Sinkronkan ${account.label}`}
           title="Sync Kuota & VM"
           className="btn-secondary w-10 h-10 flex items-center justify-center"

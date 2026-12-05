@@ -19,6 +19,9 @@ export interface AccountDTO {
   status: AccountStatus
   target_url: string
   has_cookies: boolean
+  has_profile: boolean
+  profile_size_bytes: number
+  is_warm: boolean
   cookie_count: number
   cookie_names: string[]
   detected_name: string
@@ -82,6 +85,16 @@ export interface MuseProbeResult {
   error?: string
 }
 
+export interface BrowserStatus {
+  browser_available: boolean
+  vnc_available: boolean
+  active_account_id: string
+  active_account_label: string
+  active_since_epoch_ms: number
+  headless_syncing: boolean
+  total_profile_bytes: number
+}
+
 export interface TelemetrySnapshot {
   go_heap_alloc_mb: number
   go_heap_sys_mb: number
@@ -96,11 +109,13 @@ export interface TelemetrySnapshot {
   daily_activity: DailyActivityPoint[]
   recent_logs: SyncLog[]
   pool_summary: CombinedPoolSummary
+  browser_status: BrowserStatus
 }
 
 export interface AppSettings {
   sync_interval_seconds: number
   background_sync_enabled: boolean
+  idle_sleep_minutes: number
 }
 
 export const ACCENT_PRESETS: Record<AccentId, { label: string; color: string; bg: string; ink: string }> = {

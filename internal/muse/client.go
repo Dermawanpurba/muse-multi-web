@@ -442,7 +442,8 @@ func parseSubscriptionMap(sub map[string]any) *models.UsageQuota {
 
 // ComputeAccountMetrics computes RemainingWeeklyPct and HealthScore for Smart Pool ranking.
 func ComputeAccountMetrics(dto *models.AccountDTO) {
-	if !dto.HasCookies || dto.SessionExpired {
+	hasAuth := dto.HasProfile || dto.HasCookies
+	if !hasAuth || dto.SessionExpired {
 		dto.RemainingWeeklyPct = 0
 		dto.HealthScore = 0
 		return
@@ -471,7 +472,7 @@ func SelectBestAccount(accounts []models.AccountDTO) *models.AccountDTO {
 	var best *models.AccountDTO
 	for i := range accounts {
 		a := &accounts[i]
-		if !a.HasCookies || a.SessionExpired {
+		if (!a.HasProfile && !a.HasCookies) || a.SessionExpired {
 			continue
 		}
 		if best == nil {
@@ -509,7 +510,7 @@ func BuildPoolSummary(accounts []models.AccountDTO) models.CombinedPoolSummary {
 			summary.ExpiredAccounts++
 			continue
 		}
-		if !a.HasCookies {
+		if !a.HasProfile && !a.HasCookies {
 			summary.NewAccounts++
 			continue
 		}

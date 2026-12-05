@@ -403,6 +403,7 @@ func (s *Store) GetAppSettings(ctx context.Context, defaultSyncInterval int) (mo
 	out := models.AppSettings{
 		SyncIntervalSeconds:   defaultSyncInterval,
 		BackgroundSyncEnabled: true,
+		IdleSleepMinutes:      30,
 	}
 	if raw, err := s.GetSetting(ctx, "sync_interval_seconds"); err == nil && raw != "" {
 		if n, convErr := strconv.Atoi(raw); convErr == nil && n >= 60 && n <= 3600 {
@@ -411,6 +412,11 @@ func (s *Store) GetAppSettings(ctx context.Context, defaultSyncInterval int) (mo
 	}
 	if raw, err := s.GetSetting(ctx, "background_sync_enabled"); err == nil && raw != "" {
 		out.BackgroundSyncEnabled = strings.EqualFold(raw, "true") || raw == "1"
+	}
+	if raw, err := s.GetSetting(ctx, "idle_sleep_minutes"); err == nil && raw != "" {
+		if n, convErr := strconv.Atoi(raw); convErr == nil && n >= 0 && n <= 1440 {
+			out.IdleSleepMinutes = n
+		}
 	}
 	return out, nil
 }
@@ -423,6 +429,12 @@ func (s *Store) SaveAppSettings(ctx context.Context, cfg models.AppSettings) err
 	if cfg.SyncIntervalSeconds > 3600 {
 		cfg.SyncIntervalSeconds = 3600
 	}
+	if cfg.IdleSleepMinutes < 0 {
+		cfg.IdleSleepMinutes = 0
+	}
+	if cfg.IdleSleepMinutes > 1440 {
+		cfg.IdleSleepMinutes = 1440
+	}
 	if err := s.SetSetting(ctx, "sync_interval_seconds", strconv.Itoa(cfg.SyncIntervalSeconds)); err != nil {
 		return err
 	}
@@ -430,7 +442,10 @@ func (s *Store) SaveAppSettings(ctx context.Context, cfg models.AppSettings) err
 	if cfg.BackgroundSyncEnabled {
 		enabled = "true"
 	}
-	return s.SetSetting(ctx, "background_sync_enabled", enabled)
+	if err := s.SetSetting(ctx, "background_sync_enabled", enabled); err != nil {
+		return err
+	}
+	return s.SetSetting(ctx, "idle_sleep_minutes", strconv.Itoa(cfg.IdleSleepMinutes))
 }
 
 type rowScanner interface {

@@ -148,14 +148,19 @@ export function MonitorPage({
           <section className="card-elevated rounded-3xl p-5 space-y-3">
             <div className="flex items-center gap-2 text-xs font-bold uppercase" style={{ color: 'var(--text-secondary)' }}>
               <Database className="w-4 h-4" style={{ color: '#4F49C4' }} />
-              SQLite WAL &amp; Vault
+              Remote Browser &amp; Profil
             </div>
             <div className="text-2xl font-extrabold font-mono-num">
-              {formatBytesId(telemetry?.db_size_bytes ?? 0)}
+              {formatBytesId(telemetry?.browser_status?.total_profile_bytes ?? telemetry?.db_size_bytes ?? 0)}
             </div>
             <p className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
-              <span className="font-mono-num font-bold">{telemetry?.encrypted_accounts ?? 0}</span> dari{' '}
-              <span className="font-mono-num font-bold">{telemetry?.total_accounts ?? 0}</span> profil terenkripsi AES-256-GCM
+              {telemetry?.browser_status?.active_account_label
+                ? `Aktif di RAM: ${telemetry.browser_status.active_account_label}`
+                : telemetry?.browser_status?.vnc_available
+                  ? 'Browser tidur (hemat RAM)'
+                  : 'Mode dev lokal (tanpa noVNC)'}
+              {' · '}
+              <span className="font-mono-num font-bold">{telemetry?.encrypted_accounts ?? 0}/{telemetry?.total_accounts ?? 0}</span> profil
             </p>
           </section>
 

@@ -1,4 +1,11 @@
-import type { AccountDTO, AppSettings, CombinedPoolSummary, MuseProbeResult, TelemetrySnapshot } from './types'
+import type {
+  AccountDTO,
+  AppSettings,
+  BrowserStatus,
+  CombinedPoolSummary,
+  MuseProbeResult,
+  TelemetrySnapshot,
+} from './types'
 
 export class ApiError extends Error {
   status: number
@@ -55,7 +62,8 @@ export const api = {
       body: JSON.stringify({ current_password, new_password }),
     }),
 
-  listAccounts: () => request<{ accounts: AccountDTO[]; pool_summary: CombinedPoolSummary }>('/api/accounts'),
+  listAccounts: () =>
+    request<{ accounts: AccountDTO[]; pool_summary: CombinedPoolSummary; browser_status?: BrowserStatus }>('/api/accounts'),
   createAccount: (payload: {
     label: string
     accent_id: string
@@ -105,5 +113,19 @@ export const api = {
     request<AppSettings>('/api/settings', {
       method: 'PUT',
       body: JSON.stringify(settings),
+    }),
+  workspaceStatus: () => request<{ browser_status: BrowserStatus }>('/api/workspace/status'),
+  startWorkspace: (id: string) =>
+    request<{ browser_status: BrowserStatus; vnc_url: string }>(`/api/workspace/${encodeURIComponent(id)}/start`, {
+      method: 'POST',
+    }),
+  stopWorkspace: () =>
+    request<{ browser_status: BrowserStatus }>('/api/workspace/stop', {
+      method: 'POST',
+    }),
+  workspaceAction: (id: string, action: 'chats' | 'search' | 'settings' | 'sync') =>
+    request<{ triggered: boolean }>(`/api/workspace/${encodeURIComponent(id)}/action`, {
+      method: 'POST',
+      body: JSON.stringify({ action }),
     }),
 }

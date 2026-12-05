@@ -19,10 +19,11 @@ func (s *Server) handleTelemetry(w http.ResponseWriter, r *http.Request) {
 	dtos := make([]models.AccountDTO, 0, len(records))
 	encryptedCount := 0
 	for _, rec := range records {
-		if rec.EncryptedCookies != "" && rec.CookieCount > 0 {
+		dto := s.syncer.ToDTO(rec)
+		if dto.HasProfile || (rec.EncryptedCookies != "" && rec.CookieCount > 0) {
 			encryptedCount++
 		}
-		dtos = append(dtos, muse.ToAccountDTO(rec))
+		dtos = append(dtos, dto)
 	}
 
 	activity, err := s.store.GetRecentDailyActivity(ctx, 7)
@@ -58,6 +59,7 @@ func (s *Server) handleTelemetry(w http.ResponseWriter, r *http.Request) {
 		DailyActivity:     activity,
 		RecentLogs:        logs,
 		PoolSummary:       muse.BuildPoolSummary(dtos),
+		BrowserStatus:     s.browserMgr.Capabilities(),
 	}
 	writeJSON(w, http.StatusOK, snap)
 }

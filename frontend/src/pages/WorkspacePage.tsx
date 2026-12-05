@@ -1,16 +1,27 @@
 import { useEffect, useState } from 'react'
-import { ExternalLink, HelpCircle, KeyRound, RefreshCw, ShieldAlert, Zap } from 'lucide-react'
-import type { AccountDTO } from '../types'
+import {
+  ExternalLink,
+  MessageSquare,
+  Monitor,
+  Moon,
+  RefreshCw,
+  Search,
+  Settings,
+  ShieldAlert,
+  Zap,
+} from 'lucide-react'
+import { api } from '../api'
+import type { AccountDTO, BrowserStatus } from '../types'
 
 interface WorkspacePageProps {
   accounts: AccountDTO[]
   selectedAccountId: string | null
   bestAccountId: string
+  browserStatus: BrowserStatus | null
   syncing: boolean
   onSelectAccount: (id: string) => void
   onSyncAccount: (id: string) => void
-  onEditAccount: (account: AccountDTO) => void
-  onRecordOpen: (id: string) => void
+  onRefreshAccounts: () => void
   onAddClick: () => void
 }
 
@@ -18,14 +29,17 @@ export function WorkspacePage({
   accounts,
   selectedAccountId,
   bestAccountId,
+  browserStatus,
   syncing,
   onSelectAccount,
   onSyncAccount,
-  onEditAccount,
-  onRecordOpen,
+  onRefreshAccounts,
   onAddClick,
 }: WorkspacePageProps) {
-  const [showHelp, setShowHelp] = useState(false)
+  const [starting, setStarting] = useState(false)
+  const [vncUrl, setVncUrl] = useState('')
+  const [statusError, setStatusError] = useState('')
+  const [sleeping, setSleeping] = useState(false)
   const [reloadNonce, setReloadNonce] = useState(0)
 
   const currentAccount =
@@ -35,10 +49,47 @@ export function WorkspacePage({
     null
 
   useEffect(() => {
-    if (currentAccount) {
-      onRecordOpen(currentAccount.id)
+    if (!currentAccount) return
+    let cancelled = false
+    setStarting(true)
+    setStatusError('')
+    setSleeping(false)
+
+    api
+      .startWorkspace(currentAccount.id)
+      .then((res) => {
+        if (cancelled) return
+        setVncUrl(res.vnc_url)
+        onRefreshAccounts()
+      })
+      .catch((err) => {
+        if (cancelled) return
+        setStatusError(err instanceof Error ? err.message : 'Gagal menjalankan browser terisolasi.')
+      })
+      .finally(() => {
+        if (!cancelled) setStarting(false)
+      })
+
+    return () => {
+      cancelled = true
     }
-  }, [currentAccount?.id])
+  }, [currentAccount?.id, reloadNonce])
+
+  const handleSleepBrowser = async () => {
+    await api.stopWorkspace().catch(() => {})
+    setSleeping(true)
+    setVncUrl('')
+    onRefreshAccounts()
+  }
+
+  const handleQuickAction = async (action: 'chats' | 'search' | 'settings' | 'sync') => {
+    if (!currentAccount) return
+    if (action === 'sync') {
+      onSyncAccount(currentAccount.id)
+      return
+    }
+    await api.workspaceAction(currentAccount.id, action).catch(() => {})
+  }
 
   if (!currentAccount) {
     return (
@@ -46,7 +97,7 @@ export function WorkspacePage({
         <div className="card-elevated-dark rounded-3xl p-8 max-w-md text-center space-y-4">
           <h1 className="text-xl font-extrabold text-white">Workspace Belum Siap</h1>
           <p className="text-sm" style={{ color: 'var(--ws-text-secondary)' }}>
-            Tambahkan minimal satu profil akun Muse agar dapat membuka workspace terisolasi.
+            Tambahkan minimal satu profil akun Muse agar dapat login langsung di Chromium terisolasi.
           </p>
           <button
             type="button"
@@ -61,11 +112,11 @@ export function WorkspacePage({
     )
   }
 
-  const proxyUrl = `/proxy/${encodeURIComponent(currentAccount.id)}/?_r=${reloadNonce}`
+  const frameSrc = vncUrl ? `${vncUrl}&_n=${reloadNonce}` : ''
 
   return (
     <div className="h-[calc(100vh-4rem)] lg:h-screen flex flex-col" style={{ backgroundColor: 'var(--obsidian-bg)', color: 'var(--ws-text-primary)' }}>
-      {/* Obsidian Workspace Top Control Bar */}
+      {/* Obsidian Workspace Top Control Bar + Quick-Bar */}
       <header
         className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2.5"
         style={{ backgroundColor: 'var(--surface-elevated)', borderColor: 'var(--ws-border)' }}
@@ -111,87 +162,137 @@ export function WorkspacePage({
               style={{ backgroundColor: 'var(--mint-primary)', color: 'var(--ink-on-mint)' }}
             >
               <Zap className="w-3.5 h-3.5" />
-              Switch ke Akun Terbaik
+              Switch Terbaik
             </button>
           )}
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        {/* Quick-Bar Actions (ported from Android muse-multi) */}
+        <div className="flex items-center gap-1.5 flex-wrap">
           <button
             type="button"
-            disabled={syncing || !currentAccount.has_cookies}
-            onClick={() => onSyncAccount(currentAccount.id)}
-            className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border cursor-pointer min-h-[36px] disabled:opacity-50"
+            onClick={() => handleQuickAction('chats')}
+            className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 border cursor-pointer min-h-[36px]"
             style={{ backgroundColor: '#1a221d', borderColor: 'var(--ws-border)', color: 'var(--ws-text-primary)' }}
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            Chats
+          </button>
+          <button
+            type="button"
+            onClick={() => handleQuickAction('search')}
+            className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 border cursor-pointer min-h-[36px]"
+            style={{ backgroundColor: '#1a221d', borderColor: 'var(--ws-border)', color: 'var(--ws-text-primary)' }}
+          >
+            <Search className="w-3.5 h-3.5" />
+            Search
+          </button>
+          <button
+            type="button"
+            onClick={() => handleQuickAction('settings')}
+            className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 border cursor-pointer min-h-[36px]"
+            style={{ backgroundColor: '#1a221d', borderColor: 'var(--ws-border)', color: 'var(--ws-text-primary)' }}
+          >
+            <Settings className="w-3.5 h-3.5" />
+            Settings
+          </button>
+          <button
+            type="button"
+            disabled={syncing}
+            onClick={() => handleQuickAction('sync')}
+            className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border cursor-pointer min-h-[36px] disabled:opacity-50"
+            style={{ backgroundColor: '#132B1E', borderColor: '#244A35', color: 'var(--mint-primary)' }}
           >
             <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-            Sync
+            Sync Kuota
           </button>
-
           <button
             type="button"
-            onClick={() => onEditAccount(currentAccount)}
+            onClick={handleSleepBrowser}
+            title="Hentikan Chromium sementara untuk menghemat RAM VPS"
             className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border cursor-pointer min-h-[36px]"
-            style={{ backgroundColor: '#1a221d', borderColor: 'var(--ws-border)', color: 'var(--ws-text-primary)' }}
+            style={{ backgroundColor: '#1a221d', borderColor: 'var(--ws-border)', color: '#F6B531' }}
           >
-            <KeyRound className="w-3.5 h-3.5" />
-            Update Cookie
+            <Moon className="w-3.5 h-3.5" />
+            Tidurkan
           </button>
-
-          <a
-            href={currentAccount.target_url || 'https://muse.ai'}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border cursor-pointer min-h-[36px]"
-            style={{ backgroundColor: '#1a221d', borderColor: 'var(--ws-border)', color: 'var(--mint-primary)' }}
-          >
-            Buka Direct muse.ai
-            <ExternalLink className="w-3.5 h-3.5" />
-          </a>
-
           <button
             type="button"
-            onClick={() => setShowHelp((p) => !p)}
-            aria-label="Info mode proxy & fallback"
+            onClick={() => setReloadNonce((n) => n + 1)}
+            aria-label="Muat ulang workspace"
+            title="Muat Ulang Tampilan"
             className="w-9 h-9 rounded-xl flex items-center justify-center border cursor-pointer"
             style={{ backgroundColor: '#1a221d', borderColor: 'var(--ws-border)', color: 'var(--ws-text-secondary)' }}
           >
-            <HelpCircle className="w-4 h-4" />
+            <RefreshCw className="w-3.5 h-3.5" />
           </button>
         </div>
       </header>
 
-      {showHelp && (
-        <div
-          className="px-4 py-2.5 text-xs flex items-center justify-between gap-3 border-b"
-          style={{ backgroundColor: '#111613', borderColor: 'var(--ws-border)', color: 'var(--ws-text-secondary)' }}
-        >
-          <div className="flex items-center gap-2">
-            <ShieldAlert className="w-4 h-4 shrink-0" style={{ color: 'var(--mint-primary)' }} />
-            <span>
-              Workspace ini memakai cookie jar server terisolasi untuk <strong>{currentAccount.label}</strong>. Jika iframe tertahan proteksi Cloudflare/Meta, klik <strong>Buka Direct muse.ai</strong> atau perbarui cookie dari tab browser.
-            </span>
+      {/* Main Live Chromium noVNC Viewport */}
+      <div className="flex-1 relative bg-[#060A07] flex items-center justify-center">
+        {sleeping ? (
+          <div className="card-elevated-dark rounded-3xl p-8 max-w-md text-center space-y-4 m-4">
+            <Moon className="w-10 h-10 mx-auto" style={{ color: '#F6B531' }} />
+            <h2 className="text-lg font-extrabold text-white">Browser Sedang Tidur (Hemat RAM)</h2>
+            <p className="text-sm" style={{ color: 'var(--ws-text-secondary)' }}>
+              Sesi login profil <strong>{currentAccount.label}</strong> tetap tersimpan aman di disk. Klik tombol di bawah untuk menyalakannya kembali.
+            </p>
+            <button
+              type="button"
+              onClick={() => setReloadNonce((n) => n + 1)}
+              className="px-5 py-3 rounded-xl font-bold text-sm cursor-pointer min-h-[44px]"
+              style={{ backgroundColor: 'var(--mint-primary)', color: 'var(--ink-on-mint)' }}
+            >
+              Bangunkan Workspace {currentAccount.label}
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setReloadNonce((n) => n + 1)}
-            className="px-2.5 py-1 rounded-lg font-bold shrink-0 cursor-pointer"
-            style={{ backgroundColor: '#1f2923', color: '#fff' }}
-          >
-            Muat Ulang Frame
-          </button>
-        </div>
-      )}
-
-      {/* Isolated Proxy Frame */}
-      <div className="flex-1 relative bg-[#060A07]">
-        <iframe
-          key={proxyUrl}
-          src={proxyUrl}
-          title={`Workspace Muse — ${currentAccount.label}`}
-          className="w-full h-full border-0"
-          sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-downloads"
-        />
+        ) : starting ? (
+          <div className="text-center space-y-3 p-6">
+            <Monitor className="w-10 h-10 mx-auto animate-pulse" style={{ color: 'var(--mint-primary)' }} />
+            <div className="text-base font-bold text-white">
+              Menyiapkan Chromium terisolasi untuk {currentAccount.label}...
+            </div>
+            <p className="text-xs" style={{ color: 'var(--ws-text-secondary)' }}>
+              Profil disimpan terpisah dan kuota mingguan otomatis disinkronkan setelah halaman Muse terbuka.
+            </p>
+          </div>
+        ) : statusError || !browserStatus?.vnc_available ? (
+          <div className="card-elevated-dark rounded-3xl p-8 max-w-lg text-center space-y-4 m-4">
+            <ShieldAlert className="w-10 h-10 mx-auto" style={{ color: '#F4768B' }} />
+            <h2 className="text-lg font-extrabold text-white">Remote Chromium Belum Tersedia di Host Ini</h2>
+            <p className="text-sm leading-relaxed" style={{ color: 'var(--ws-text-secondary)' }}>
+              {statusError || 'Mesin ini tidak menjalankan Xvfb + Chromium + noVNC (mode ini aktif otomatis di dalam container Docker Coolify).'}
+            </p>
+            <div className="flex flex-wrap justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setReloadNonce((n) => n + 1)}
+                className="px-4 py-2.5 rounded-xl font-bold text-xs cursor-pointer"
+                style={{ backgroundColor: 'var(--mint-primary)', color: 'var(--ink-on-mint)' }}
+              >
+                Coba Lagi
+              </button>
+              <a
+                href={currentAccount.target_url || 'https://muse.ai'}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-4 py-2.5 rounded-xl font-bold text-xs inline-flex items-center gap-1.5 border"
+                style={{ backgroundColor: '#1a221d', borderColor: 'var(--ws-border)', color: '#fff' }}
+              >
+                Buka muse.ai di Tab Baru
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
+          </div>
+        ) : (
+          <iframe
+            key={frameSrc}
+            src={frameSrc}
+            title={`Remote Chromium Workspace — ${currentAccount.label}`}
+            className="w-full h-full border-0"
+          />
+        )}
       </div>
     </div>
   )

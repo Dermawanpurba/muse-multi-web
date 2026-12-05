@@ -43,9 +43,10 @@ export function AccountsPage({
 
   const filtered = useMemo(() => {
     const list = accounts.filter((a) => {
-      if (filter === 'active') return a.has_cookies && !a.session_expired
+      const ready = a.has_profile || a.has_cookies
+      if (filter === 'active') return ready && !a.session_expired
       if (filter === 'expired') return a.session_expired
-      if (filter === 'new') return !a.has_cookies
+      if (filter === 'new') return !ready
       return true
     })
     return [...list].sort((a, b) => {

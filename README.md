@@ -1,71 +1,43 @@
-# Muse Multi Web (`muse-multi-web`)
+# Muse Multi Web (`muse-multi-web` v2 — Remote Isolated Chromium)
 
-Web app self-hosted pribadi (Go + SQLite WAL + React 19 Vite) untuk menggabungkan kuota, memantau VM/sesi, dan mengakses workspace `https://muse.ai` lintas banyak akun secara terisolasi dalam satu container siap **Coolify**.
+Web app self-hosted pribadi (Go + SQLite WAL + Chromium/noVNC + React 19 Vite) untuk menjalankan banyak akun `https://muse.ai` secara terisolasi di Coolify dengan **login normal satu kali per akun (tanpa copy-paste cookie)**, sinkronisasi kuota otomatis via CDP, dan Smart Pool gabungan.
 
 Diadaptasi dari konsep Android [gustitriprayoga/muse-multi](https://github.com/gustitriprayoga/muse-multi).
 
 ---
 
-## Fitur Utama
+## Fitur Utama v2
 
-1. **Smart Pool Gabungan:** Mengakumulasi sisa kuota Weekly & Additional Tokens dari seluruh akun aktif dan merekomendasikan akun terbaik secara otomatis (**Buka Akun Terbaik**).
-2. **Multi-Mode Session Vault:** Import sesi akun via **Cookie Header**, **JSON Export** (Cookie-Editor/EditThisCookie), atau mode **Proxy Login** opsional. Semua cookie dienkripsi `AES-256-GCM` di SQLite dan nilai mentahnya tidak pernah dikirim balik ke browser.
-3. **Isolated Reverse Proxy Workspace:** Membuka `muse.ai` per profil dengan cookie jar server terpisah (`/proxy/{accountId}/`) lengkap dengan tombol fallback **Buka Direct muse.ai** jika proteksi Cloudflare/Meta muncul.
-4. **Monitor & Ops:** Ringkasan `MUSE OPS`, status VM & sesi `401`, probe latensi HTTPS `https://muse.ai`, grafik aktivitas 7 hari, dan riwayat log sinkronisasi.
-5. **Single-Owner Security:** Login pemilik dilindungi Argon2id, brute-force rate limit (5x/15 menit), cookie `HttpOnly`, proteksi CSRF, dan validasi host allowlist `muse.ai` anti-SSRF.
+1. **Login 1-Klik Tanpa Copy Cookie:** Setiap profil akun memiliki direktori Chromium terpisah di `/app/data/profiles/<id>`. Cukup klik **Tambah Akun → Buat & Login di Workspace** lalu login normal di browser live noVNC.
+2. **Smart Pool Gabungan:** Mengakumulasi sisa kuota Weekly & Additional Tokens dari seluruh akun aktif dan merekomendasikan akun terbaik secara otomatis (**Buka Akun Terbaik**).
+3. **Auto-Sync Kuota & Ops via CDP (`USAGE_OBSERVER_JS`):** Menyuntikkan script observer langsung ke halaman `muse.ai` asli untuk membaca kuota mingguan, Additional Tokens, `detectedName`, status VM (`/api/session`), approvals, scheduled tasks, dan pesan masuk.
+4. **Hemat RAM VPS (Auto-Sleep + Headless Bergantian):** Hanya 1 browser interaktif yang menyala saat kamu memakai Workspace, otomatis tidur saat idle (`idle_sleep_minutes` default 30 menit) atau lewat tombol **Tidurkan**, dan sinkronisasi latar belakang menjalankan Chromium headless satu per satu lalu langsung menutupnya kembali.
+5. **Quick-Bar Workspace:** Tombol pintas **Chats**, **Search**, **Settings**, dan **Sync Kuota** di header Obsidian workspace.
 
 ---
 
-## Cara Deploy ke Coolify
+## Persyaratan VPS & Cara Deploy ke Coolify
 
-1. **Buat Resource Baru → Dockerfile atau Docker Compose** dari repositori proyek ini.
-2. **Port & Healthcheck:**
-   - **Ports Exposes:** `8080` (Coolify merutekan traffic melalui jaringan internal Docker ke `expose: "8080"`, tanpa bentrok port host `8080`).
-   - **Healthcheck Path:** `/api/health`
-3. **Persistent Storage (Wajib):**
-   - Mount Volume ke container path: `/app/data` (menyimpan database `muse-multi.db` SQLite WAL).
-4. **Environment Variables di Coolify:**
-   - `APP_ENV=production`
-   - `APP_PORT=8080`
-   - `DATA_DIR=/app/data`
-   - `COOKIE_SECURE=true` (gunakan `true` di balik domain HTTPS Coolify)
-   - `ADMIN_USERNAME=admin`
-   - `ADMIN_PASSWORD_HASH=<hasil dari -hash-password-b64>` *(sangat disarankan memakai format Base64 agar simbol `$` pada `$argon2id$...` tidak di-interpolate oleh Docker Compose; atau centang **"Is Literal?"** di Coolify)*
-   - `VAULT_ENCRYPTION_KEY=<64 karakter hex acak>`
-   - `SESSION_SECRET=<64 karakter hex acak>`
-   - `SYNC_INTERVAL_SECONDS=300`
+- **Rekomendasi VPS:** RAM minimal **2 GB** (ideal 4 GB) karena menjalankan Chromium + Xvfb saat Workspace aktif.
+- **Build Pack:** **`Dockerfile`** (branch `main`).
+- **Port & Healthcheck:**
+  - **Ports Exposes:** `8080` (**Ports Mappings** dikosongkan)
+  - **Healthcheck Path:** `/api/health`
+- **Persistent Storage (Wajib):**
+  - Mount Volume ke `/app/data` (menyimpan database SQLite WAL dan seluruh profil Chromium `/app/data/profiles/`).
+- **Environment Variables di Coolify:**
+  - `APP_ENV=production`
+  - `APP_PORT=8080`
+  - `DATA_DIR=/app/data`
+  - `COOKIE_SECURE=true` *(set `false` hanya jika masih akses via `http://` tanpa SSL)*
+  - `ADMIN_USERNAME=admin`
+  - `ADMIN_PASSWORD_HASH=<hasil dari -hash-password-b64>`
+  - `VAULT_ENCRYPTION_KEY=<64 karakter hex acak>`
+  - `SESSION_SECRET=<64 karakter hex acak>`
+  - `SYNC_INTERVAL_SECONDS=300`
 
-### Membuat Hash Password & Secret Key
-
-Di lokal atau terminal server:
+### Membuat Hash Password Base64 (Aman untuk Coolify)
 
 ```bash
-# Generate Argon2id hash terbungkus Base64 (aman untuk Coolify / Docker Compose)
 go run ./cmd/server -hash-password-b64 "PasswordKuatKamu"
-
-# Generate 64-char hex random untuk VAULT_ENCRYPTION_KEY & SESSION_SECRET (Linux/macOS)
-openssl rand -hex 32
-```
-
----
-
-## Pengembangan Lokal
-
-```bash
-# 1. Build frontend ke internal/web/dist
-cd frontend
-npm install
-npm run build
-cd ..
-
-# 2. Siapkan .env dari .env.example (set COOKIE_SECURE=false untuk http://127.0.0.1:8080)
-# 3. Jalankan backend Go
-go run ./cmd/server
-```
-
-Atau jalankan test Go:
-
-```bash
-go vet ./...
-go test -v ./...
 ```

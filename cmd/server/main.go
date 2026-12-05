@@ -16,6 +16,7 @@ import (
 
 	"muse-multi-web/internal/api"
 	"muse-multi-web/internal/auth"
+	"muse-multi-web/internal/browser"
 	"muse-multi-web/internal/config"
 	"muse-multi-web/internal/crypto"
 	"muse-multi-web/internal/db"
@@ -70,15 +71,18 @@ func main() {
 	defer func() { _ = store.Close() }()
 
 	authMgr := auth.NewManager(store, cfg.AdminUsername, cfg.AdminPasswordHash, cfg.SessionSecret, cfg.CookieSecure)
+	browserMgr := browser.NewManager(store, cfg.DataDir)
+	defer browserMgr.Close()
 	museClient := muse.NewClient()
-	syncer := muse.NewSyncer(store, vault, museClient, cfg.SyncIntervalSeconds)
+	syncer := muse.NewSyncer(store, vault, museClient, browserMgr, cfg.SyncIntervalSeconds)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	syncer.Start(ctx)
+	browserMgr.StartIdleWatcher(ctx, 30)
 
-	handler := api.NewServer(cfg, store, authMgr, syncer, museClient)
+	handler := api.NewServer(cfg, store, authMgr, syncer, museClient, browserMgr)
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Port),
 		Handler:           handler,

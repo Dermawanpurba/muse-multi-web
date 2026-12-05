@@ -9,25 +9,28 @@ import (
 	"sync"
 	"time"
 
+	"muse-multi-web/internal/browser"
 	"muse-multi-web/internal/crypto"
 	"muse-multi-web/internal/db"
 	"muse-multi-web/internal/models"
 )
 
 // Syncer orchestrates manual and periodic background synchronization of Muse accounts.
+// When Remote Chromium is available, it prefers native CDP browser sync over raw HTTP cookie calls.
 type Syncer struct {
-	store  *db.Store
-	vault  *crypto.Vault
-	client *Client
+	store      *db.Store
+	vault      *crypto.Vault
+	client     *Client
+	browserMgr *browser.Manager
 
-	mu        sync.RWMutex
-	nextSync  time.Time
-	lastProbe models.MuseProbeResult
+	mu              sync.RWMutex
+	nextSync        time.Time
+	lastProbe       models.MuseProbeResult
 	defaultInterval int
 }
 
 // NewSyncer initializes a Syncer and records an initial schedule timestamp.
-func NewSyncer(store *db.Store, vault *crypto.Vault, client *Client, defaultIntervalSec int) *Syncer {
+func NewSyncer(store *db.Store, vault *crypto.Vault, client *Client, browserMgr *browser.Manager, defaultIntervalSec int) *Syncer {
 	if defaultIntervalSec < 60 {
 		defaultIntervalSec = 300
 	}
@@ -35,6 +38,7 @@ func NewSyncer(store *db.Store, vault *crypto.Vault, client *Client, defaultInte
 		store:           store,
 		vault:           vault,
 		client:          client,
+		browserMgr:      browserMgr,
 		defaultInterval: defaultIntervalSec,
 		nextSync:        time.Now().Add(time.Duration(defaultIntervalSec) * time.Second),
 	}
@@ -43,7 +47,6 @@ func NewSyncer(store *db.Store, vault *crypto.Vault, client *Client, defaultInte
 // Start launches the background periodic sync loop until ctx is canceled.
 func (s *Syncer) Start(ctx context.Context) {
 	go func() {
-		// Initial lightweight probe on startup
 		probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		p := s.client.ProbeMuse(probeCtx)
 		cancel()
@@ -72,7 +75,7 @@ func (s *Syncer) Start(ctx context.Context) {
 
 			settings, err = s.store.GetAppSettings(ctx, s.defaultInterval)
 			if err == nil && settings.BackgroundSyncEnabled {
-				syncCtx, cancelSync := context.WithTimeout(ctx, 45*time.Second)
+				syncCtx, cancelSync := context.WithTimeout(ctx, 90*time.Second)
 				_, _ = s.SyncAll(syncCtx, true)
 				cancelSync()
 			}
@@ -140,7 +143,22 @@ func (s *Syncer) SaveAccountCookies(rec *models.AccountRecord, cookies []StoredC
 	return nil
 }
 
-// SyncAccount runs CheckSession and FetchUsageQuota for one account and persists the updated state.
+// ToDTO converts an AccountRecord into a safe AccountDTO enriched with browser profile state.
+func (s *Syncer) ToDTO(rec models.AccountRecord) models.AccountDTO {
+	dto := ToAccountDTO(rec)
+	if s.browserMgr != nil {
+		dto.HasProfile = s.browserMgr.HasProfileData(rec.ID)
+		dto.ProfileSizeBytes = s.browserMgr.ProfileSizeBytes(rec.ID)
+		dto.IsWarm = s.browserMgr.IsWarm(rec.ID)
+		if dto.HasProfile && dto.Status == "NEW" {
+			dto.Status = "ACTIVE"
+		}
+		ComputeAccountMetrics(&dto)
+	}
+	return dto
+}
+
+// SyncAccount refreshes quota/session status for one account.
 func (s *Syncer) SyncAccount(ctx context.Context, accountID string) (*models.AccountDTO, error) {
 	rec, err := s.store.GetAccount(ctx, accountID)
 	if err != nil {
@@ -149,8 +167,20 @@ func (s *Syncer) SyncAccount(ctx context.Context, accountID string) (*models.Acc
 	if rec == nil {
 		return nil, errors.New("account not found")
 	}
+
+	// Prefer real Chromium CDP sync whenever browser profile exists and Chromium is installed
+	if s.browserMgr != nil && s.browserMgr.Capabilities().Available && s.browserMgr.HasProfileData(rec.ID) {
+		syncErr := s.browserMgr.SyncAccount(ctx, *rec)
+		updated, _ := s.store.GetAccount(ctx, accountID)
+		if updated != nil {
+			dto := s.ToDTO(*updated)
+			return &dto, syncErr
+		}
+		return nil, syncErr
+	}
+
 	if rec.EncryptedCookies == "" {
-		return nil, errors.New("akun belum memiliki cookie tersimpan")
+		return nil, errors.New("akun belum login di Workspace dan belum memiliki cookie tersimpan")
 	}
 
 	cookies, err := s.LoadAccountCookies(rec)
@@ -187,7 +217,7 @@ func (s *Syncer) SyncAccount(ctx context.Context, accountID string) (*models.Acc
 	switch {
 	case sessRes.SessionExpired || quotaRes.SessionExpired:
 		rec.SessionExpired = true
-		rec.SyncError = "Sesi kedaluwarsa (HTTP 401) — silakan perbarui cookie"
+		rec.SyncError = "Sesi kedaluwarsa (HTTP 401) — silakan login ulang di Workspace"
 		rec.ConsecutiveFailures++
 		logStatus = "EXPIRED"
 		httpCode = 401
@@ -199,7 +229,7 @@ func (s *Syncer) SyncAccount(ctx context.Context, accountID string) (*models.Acc
 		httpCode = 429
 		msg = rec.SyncError
 	case sessRes.Challenged || quotaRes.Challenged:
-		rec.SyncError = "Proteksi anti-bot/Cloudflare aktif (HTTP 403) — perbarui cookie atau buka Direct"
+		rec.SyncError = "Proteksi anti-bot/Cloudflare aktif — buka via Remote Chromium Workspace"
 		rec.ConsecutiveFailures++
 		logStatus = "CHALLENGE"
 		httpCode = 403
@@ -251,11 +281,11 @@ func (s *Syncer) SyncAccount(ctx context.Context, accountID string) (*models.Acc
 		CreatedAt:    now,
 	})
 
-	dto := ToAccountDTO(*rec)
+	dto := s.ToDTO(*rec)
 	return &dto, nil
 }
 
-// SyncAll synchronizes all accounts that hold cookies (skipping expired/backed-off accounts on background runs).
+// SyncAll synchronizes all accounts that have a Chromium profile or cookies.
 func (s *Syncer) SyncAll(ctx context.Context, background bool) (int, error) {
 	records, err := s.store.ListAccounts(ctx)
 	if err != nil {
@@ -263,7 +293,8 @@ func (s *Syncer) SyncAll(ctx context.Context, background bool) (int, error) {
 	}
 	synced := 0
 	for _, rec := range records {
-		if rec.EncryptedCookies == "" {
+		hasProfile := s.browserMgr != nil && s.browserMgr.HasProfileData(rec.ID)
+		if !hasProfile && rec.EncryptedCookies == "" {
 			continue
 		}
 		if background {

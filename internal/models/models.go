@@ -48,6 +48,9 @@ type AccountDTO struct {
 	Status                string      `json:"status"`
 	TargetURL             string      `json:"target_url"`
 	HasCookies            bool        `json:"has_cookies"`
+	HasProfile            bool        `json:"has_profile"`
+	ProfileSizeBytes      int64       `json:"profile_size_bytes"`
+	IsWarm                bool        `json:"is_warm"`
 	CookieCount           int         `json:"cookie_count"`
 	CookieNames           []string    `json:"cookie_names"`
 	DetectedName          string      `json:"detected_name"`
@@ -110,6 +113,18 @@ type SyncLog struct {
 type AppSettings struct {
 	SyncIntervalSeconds   int  `json:"sync_interval_seconds"`
 	BackgroundSyncEnabled bool `json:"background_sync_enabled"`
+	IdleSleepMinutes      int  `json:"idle_sleep_minutes"`
+}
+
+// BrowserStatus reports Remote Chromium + noVNC state on the server.
+type BrowserStatus struct {
+	Available          bool   `json:"browser_available"`
+	VNCAvailable       bool   `json:"vnc_available"`
+	ActiveAccountID    string `json:"active_account_id"`
+	ActiveAccountLabel string `json:"active_account_label"`
+	ActiveSinceEpochMs int64  `json:"active_since_epoch_ms"`
+	HeadlessSyncing    bool   `json:"headless_syncing"`
+	TotalProfileBytes  int64  `json:"total_profile_bytes"`
 }
 
 // MuseProbeResult captures live HTTPS reachability & latency to https://muse.ai.
@@ -136,4 +151,5 @@ type TelemetrySnapshot struct {
 	DailyActivity      []DailyActivityPoint `json:"daily_activity"`
 	RecentLogs         []SyncLog            `json:"recent_logs"`
 	PoolSummary        CombinedPoolSummary  `json:"pool_summary"`
+	BrowserStatus      BrowserStatus        `json:"browser_status"`
 }

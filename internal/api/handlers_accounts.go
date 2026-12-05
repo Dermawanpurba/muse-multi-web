@@ -105,12 +105,13 @@ func (s *Server) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 	}
 	dtos := make([]models.AccountDTO, 0, len(records))
 	for _, rec := range records {
-		dtos = append(dtos, muse.ToAccountDTO(rec))
+		dtos = append(dtos, s.syncer.ToDTO(rec))
 	}
 	pool := muse.BuildPoolSummary(dtos)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"accounts":     dtos,
-		"pool_summary": pool,
+		"accounts":       dtos,
+		"pool_summary":   pool,
+		"browser_status": s.browserMgr.Capabilities(),
 	})
 }
 
@@ -164,9 +165,9 @@ func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	dto := muse.ToAccountDTO(*rec)
+	dto := s.syncer.ToDTO(*rec)
 	var syncWarning string
-	if req.TestOnSave && dto.HasCookies {
+	if req.TestOnSave && (dto.HasCookies || dto.HasProfile) {
 		synced, syncErr := s.syncer.SyncAccount(r.Context(), rec.ID)
 		if syncErr != nil {
 			syncWarning = syncErr.Error()
@@ -239,9 +240,9 @@ func (s *Server) handleUpdateAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	dto := muse.ToAccountDTO(*rec)
+	dto := s.syncer.ToDTO(*rec)
 	var syncWarning string
-	if req.TestOnSave && dto.HasCookies {
+	if req.TestOnSave && (dto.HasCookies || dto.HasProfile) {
 		synced, syncErr := s.syncer.SyncAccount(r.Context(), rec.ID)
 		if syncErr != nil {
 			syncWarning = syncErr.Error()
@@ -258,6 +259,7 @@ func (s *Server) handleUpdateAccount(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	_ = s.browserMgr.DeleteProfileDir(id)
 	deleted, err := s.store.DeleteAccount(r.Context(), id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Gagal menghapus akun")
@@ -300,11 +302,13 @@ func (s *Server) handleResetSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "Akun tidak ditemukan")
 		return
 	}
+	_ = s.browserMgr.DeleteProfileDir(id)
 	_ = s.syncer.SaveAccountCookies(rec, nil)
 	rec.Status = "NEW"
 	rec.SessionExpired = false
 	rec.SyncError = ""
 	rec.ConsecutiveFailures = 0
+	rec.DetectedName = ""
 	rec.VMState = ""
 	rec.VMName = ""
 	rec.UsageQuota = nil
@@ -313,7 +317,7 @@ func (s *Server) handleResetSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "Gagal mereset sesi")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"account": muse.ToAccountDTO(*rec)})
+	writeJSON(w, http.StatusOK, map[string]any{"account": s.syncer.ToDTO(*rec)})
 }
 
 func (s *Server) handleRecordOpen(w http.ResponseWriter, r *http.Request) {
@@ -333,13 +337,67 @@ func (s *Server) handleBestPoolAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	dtos := make([]models.AccountDTO, 0, len(records))
 	for _, rec := range records {
-		dtos = append(dtos, muse.ToAccountDTO(rec))
+		dtos = append(dtos, s.syncer.ToDTO(rec))
 	}
 	best := muse.SelectBestAccount(dtos)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"best_account": best,
 		"pool_summary": muse.BuildPoolSummary(dtos),
 	})
+}
+
+type workspaceActionRequest struct {
+	Action string `json:"action"`
+}
+
+func (s *Server) handleWorkspaceStatus(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"browser_status": s.browserMgr.Capabilities(),
+	})
+}
+
+func (s *Server) handleWorkspaceStart(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	rec, err := s.store.GetAccount(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Gagal membaca akun")
+		return
+	}
+	if rec == nil {
+		writeError(w, http.StatusNotFound, "Akun tidak ditemukan")
+		return
+	}
+
+	_ = s.store.RecordOpen(r.Context(), id)
+	if err := s.browserMgr.OpenWorkspace(r.Context(), *rec); err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"browser_status": s.browserMgr.Capabilities(),
+		"vnc_url":        "/vnc-static/vnc.html?autoconnect=true&resize=scale&reconnect=true&show_dot=true&path=api/workspace/vnc",
+	})
+}
+
+func (s *Server) handleWorkspaceStop(w http.ResponseWriter, _ *http.Request) {
+	s.browserMgr.StopWorkspace()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"browser_status": s.browserMgr.Capabilities(),
+	})
+}
+
+func (s *Server) handleWorkspaceAction(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req workspaceActionRequest
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "Payload aksi workspace tidak valid")
+		return
+	}
+	if err := s.browserMgr.TriggerAction(r.Context(), id, req.Action); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"triggered": true})
 }
 
 func clientIP(r *http.Request) string {
