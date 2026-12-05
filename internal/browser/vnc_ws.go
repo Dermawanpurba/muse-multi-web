@@ -3,6 +3,7 @@ package browser
 import (
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -24,24 +25,36 @@ func (m *Manager) VNCWebSocketHandler() http.Handler {
 				return true
 			}
 			u, err := url.Parse(origin)
-			return err == nil && strings.EqualFold(u.Host, r.Host)
+			if err != nil {
+				return false
+			}
+			if strings.EqualFold(u.Host, r.Host) {
+				return true
+			}
+			if xfh := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); xfh != "" {
+				return strings.EqualFold(u.Host, xfh)
+			}
+			return false
 		},
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !m.vncAvailable {
+		if !m.hasVNCStack() {
+			log.Printf("[vnc-ws] rejected: VNC stack unavailable")
 			http.Error(w, "VNC unavailable", http.StatusServiceUnavailable)
 			return
 		}
 
 		wsConn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
+			log.Printf("[vnc-ws] upgrade failed (host=%s origin=%s): %v", r.Host, r.Header.Get("Origin"), err)
 			return
 		}
 		defer func() { _ = wsConn.Close() }()
 
 		tcpConn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", interactiveVNCPort), 5*time.Second)
 		if err != nil {
+			log.Printf("[vnc-ws] dial 127.0.0.1:%d failed: %v", interactiveVNCPort, err)
 			return
 		}
 		defer func() { _ = tcpConn.Close() }()
@@ -49,7 +62,6 @@ func (m *Manager) VNCWebSocketHandler() http.Handler {
 		m.TouchActivity()
 		errCh := make(chan error, 2)
 
-		// WebSocket -> x11vnc TCP
 		go func() {
 			for {
 				msgType, data, readErr := wsConn.ReadMessage()
@@ -67,7 +79,6 @@ func (m *Manager) VNCWebSocketHandler() http.Handler {
 			}
 		}()
 
-		// x11vnc TCP -> WebSocket
 		go func() {
 			buf := make([]byte, 32*1024)
 			for {

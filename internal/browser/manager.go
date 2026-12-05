@@ -1,11 +1,14 @@
 package browser
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -30,12 +33,12 @@ var safeAccountIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // Manager orchestrates isolated Chromium profiles, Xvfb+x11vnc display, noVNC streaming, and CDP sync.
 type Manager struct {
-	store          *db.Store
-	dataDir        string
-	chromiumBin    string
-	novncDir       string
-	xvfbAvailable  bool
-	vncAvailable   bool
+	store         *db.Store
+	dataDir       string
+	chromiumBin   string
+	novncDir      string
+	xvfbAvailable bool
+	vncAvailable  bool
 
 	mu             sync.Mutex
 	xvfbCmd        *exec.Cmd
@@ -47,6 +50,7 @@ type Manager struct {
 	activeLabel    string
 	activeSinceMs  int64
 	lastActivityAt time.Time
+	lastError      string
 
 	syncMu         sync.Mutex
 	headlessSyncOn bool
@@ -61,26 +65,29 @@ func NewManager(store *db.Store, dataDir string) *Manager {
 
 	chromiumBin := detectBinary(os.Getenv("CHROMIUM_BIN"), []string{"chromium", "chromium-browser", "google-chrome"})
 	xvfbBin, _ := exec.LookPath("Xvfb")
-	x11vncBin, _ := exec.LookPath("x11vnc")
 
 	novncDir := strings.TrimSpace(os.Getenv("NOVNC_DIR"))
 	if novncDir == "" {
 		novncDir = "/usr/share/novnc"
 	}
-	hasNoVNC := false
-	if st, err := os.Stat(filepath.Join(novncDir, "vnc.html")); err == nil && !st.IsDir() {
-		hasNoVNC = true
-	}
 
-	return &Manager{
+	m := &Manager{
 		store:         store,
 		dataDir:       dataDir,
 		chromiumBin:   chromiumBin,
 		novncDir:      novncDir,
 		xvfbAvailable: xvfbBin != "",
-		vncAvailable:  chromiumBin != "" && xvfbBin != "" && x11vncBin != "" && hasNoVNC,
 		syncWaiters:   make(map[string]chan string),
 	}
+	m.vncAvailable = m.hasVNCStack()
+	return m
+}
+
+func (m *Manager) hasVNCStack() bool {
+	xvfbBin, _ := exec.LookPath("Xvfb")
+	x11vncBin, _ := exec.LookPath("x11vnc")
+	st, err := os.Stat(filepath.Join(m.novncDir, "vnc.html"))
+	return m.chromiumBin != "" && xvfbBin != "" && x11vncBin != "" && err == nil && !st.IsDir()
 }
 
 // NoVNCDir returns the resolved directory containing noVNC static files.
@@ -90,6 +97,7 @@ func (m *Manager) NoVNCDir() string {
 
 // Capabilities reports current Remote Browser & noVNC readiness and active profile status.
 func (m *Manager) Capabilities() models.BrowserStatus {
+	vncOK := m.hasVNCStack()
 	m.mu.Lock()
 	activeID := m.activeAccount
 	activeLabel := m.activeLabel
@@ -99,13 +107,45 @@ func (m *Manager) Capabilities() models.BrowserStatus {
 
 	return models.BrowserStatus{
 		Available:          m.chromiumBin != "",
-		VNCAvailable:       m.vncAvailable,
+		VNCAvailable:       vncOK,
 		ActiveAccountID:    activeID,
 		ActiveAccountLabel: activeLabel,
 		ActiveSinceEpochMs: activeSince,
 		HeadlessSyncing:    isSyncing,
 		TotalProfileBytes:  m.TotalProfilesBytes(),
 	}
+}
+
+// DebugStatus returns detailed runtime diagnostics for Xvfb, x11vnc, Chromium, and CDP.
+func (m *Manager) DebugStatus(ctx context.Context) models.WorkspaceDebugStatus {
+	m.mu.Lock()
+	xvfbUp := m.xvfbCmd != nil && m.xvfbCmd.Process != nil
+	vncUp := m.vncCmd != nil && m.vncCmd.Process != nil
+	browserUp := m.browserCmd != nil && m.browserCmd.Process != nil
+	cdpUp := m.cdpClient != nil
+	lastErr := m.lastError
+	activeID := m.activeAccount
+	m.mu.Unlock()
+
+	out := models.WorkspaceDebugStatus{
+		ActiveAccountID: activeID,
+		XvfbRunning:     xvfbUp,
+		VNCRunning:      vncUp,
+		VNCPortOpen:     isLocalPortOpen(interactiveVNCPort),
+		ChromiumRunning: browserUp,
+		CDPConnected:    cdpUp,
+		LastError:       lastErr,
+	}
+
+	if browserUp {
+		tCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		if info, err := GetPageTargetInfo(tCtx, interactiveCDPPort); err == nil && info != nil {
+			out.CurrentURL = info.URL
+			out.PageTitle = info.Title
+		}
+		cancel()
+	}
+	return out
 }
 
 // TouchActivity refreshes the idle timer whenever the user interacts via VNC or API.
@@ -195,7 +235,7 @@ func (m *Manager) IsWarm(accountID string) bool {
 
 // OpenWorkspace starts or switches the single interactive Chromium instance to the given account profile.
 func (m *Manager) OpenWorkspace(ctx context.Context, account models.AccountRecord) error {
-	if !m.vncAvailable {
+	if !m.hasVNCStack() {
 		return errors.New("remote browser Chromium + noVNC tidak tersedia di host lokal ini")
 	}
 	profileDir, err := m.ProfileDir(account.ID)
@@ -207,13 +247,15 @@ func (m *Manager) OpenWorkspace(ctx context.Context, account models.AccountRecor
 	}
 
 	m.mu.Lock()
-	if m.activeAccount == account.ID && m.browserCmd != nil && m.browserCmd.Process != nil {
+	if m.activeAccount == account.ID && m.browserCmd != nil && m.browserCmd.Process != nil && isLocalPortOpen(interactiveVNCPort) {
 		m.lastActivityAt = time.Now()
 		m.mu.Unlock()
 		return nil
 	}
+	m.lastError = ""
 	m.stopBrowserLocked()
 	if err := m.ensureDisplayStackLocked(); err != nil {
+		m.lastError = err.Error()
 		m.mu.Unlock()
 		return err
 	}
@@ -227,11 +269,14 @@ func (m *Manager) OpenWorkspace(ctx context.Context, account models.AccountRecor
 	args := buildChromiumArgs(profileDir, interactiveCDPPort, false, targetURL)
 	cmd := exec.Command(m.chromiumBin, args...)
 	cmd.Env = append(os.Environ(), "DISPLAY="+interactiveDisplay)
+	attachPrefixedLogs("chromium", cmd)
 	if err := cmd.Start(); err != nil {
+		m.lastError = fmt.Sprintf("start chromium: %v", err)
 		m.mu.Unlock()
 		return fmt.Errorf("start chromium: %w", err)
 	}
 
+	log.Printf("[workspace] Started Chromium pid=%d for account=%s (%s)", cmd.Process.Pid, account.ID, targetURL)
 	m.browserCmd = cmd
 	m.activeAccount = account.ID
 	m.activeLabel = account.Label
@@ -253,7 +298,7 @@ func (m *Manager) StopWorkspace() {
 	m.stopBrowserLocked()
 }
 
-// TriggerAction invokes a Quick-Bar action ("chats", "search", "settings", "sync") in active Chromium via CDP.
+// TriggerAction invokes a Quick-Bar action ("chats", "search", "settings", "sync", "reload", "home") in active Chromium via CDP.
 func (m *Manager) TriggerAction(ctx context.Context, accountID, action string) error {
 	m.mu.Lock()
 	active := m.activeAccount
@@ -267,20 +312,22 @@ func (m *Manager) TriggerAction(ctx context.Context, accountID, action string) e
 		return errors.New("workspace akun ini belum aktif di browser")
 	}
 
-	var expr string
 	switch action {
 	case "chats":
-		expr = `document.querySelector('[data-testid="hatch-chat-switcher-trigger"]')?.click()`
+		return cdp.Evaluate(ctx, `document.querySelector('[data-testid="hatch-chat-switcher-trigger"]')?.click()`)
 	case "search":
-		expr = `document.querySelector('[data-testid="hatch-nav-search"]')?.click()`
+		return cdp.Evaluate(ctx, `document.querySelector('[data-testid="hatch-nav-search"]')?.click()`)
 	case "settings":
-		expr = `document.querySelector('[data-testid="hatch-dock-more"]')?.click()`
+		return cdp.Evaluate(ctx, `document.querySelector('[data-testid="hatch-dock-more"]')?.click()`)
 	case "sync":
-		expr = `window.__museSyncUsageNow && window.__museSyncUsageNow(true)`
+		return cdp.Evaluate(ctx, `window.__museSyncUsageNow && window.__museSyncUsageNow(true)`)
+	case "reload":
+		return cdp.Evaluate(ctx, `location.reload()`)
+	case "home":
+		return cdp.Navigate(ctx, "https://muse.ai")
 	default:
 		return errors.New("aksi workspace tidak dikenal")
 	}
-	return cdp.Evaluate(ctx, expr)
 }
 
 // SyncAccount refreshes quota/session telemetry for an account using its isolated Chromium profile.
@@ -292,7 +339,6 @@ func (m *Manager) SyncAccount(ctx context.Context, rec models.AccountRecord) err
 		return errors.New("profil belum pernah login — buka Workspace untuk login dulu")
 	}
 
-	// Fast path: if this account is currently open in interactive workspace, trigger live CDP sync.
 	m.mu.Lock()
 	isActive := m.activeAccount == rec.ID && m.cdpClient != nil
 	cdp := m.cdpClient
@@ -316,7 +362,6 @@ func (m *Manager) SyncAccount(ctx context.Context, rec models.AccountRecord) err
 		}
 	}
 
-	// Sequential headless sync path: runs one profile at a time and terminates immediately to reclaim RAM.
 	m.syncMu.Lock()
 	defer m.syncMu.Unlock()
 
@@ -352,7 +397,7 @@ func (m *Manager) SyncAccount(ctx context.Context, rec models.AccountRecord) err
 		}
 	}()
 
-	syncCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	syncCtx, cancel := context.WithTimeout(ctx, 22*time.Second)
 	defer cancel()
 
 	wsURL, err := WaitForPageTarget(syncCtx, headlessSyncCDPPort)
@@ -372,10 +417,9 @@ func (m *Manager) SyncAccount(ctx context.Context, rec models.AccountRecord) err
 	}
 	defer func() { _ = client.Close() }()
 
-	// Trigger manual sync after brief page settle
 	go func() {
 		select {
-		case <-time.After(3500 * time.Millisecond):
+		case <-time.After(4500 * time.Millisecond):
 			_ = client.Evaluate(syncCtx, `window.__museSyncUsageNow && window.__museSyncUsageNow(true)`)
 		case <-syncCtx.Done():
 		}
@@ -441,12 +485,18 @@ func (m *Manager) attachInteractiveCDP(accountID string) {
 
 	wsURL, err := WaitForPageTarget(ctx, interactiveCDPPort)
 	if err != nil {
+		m.mu.Lock()
+		m.lastError = fmt.Sprintf("CDP page target timeout: %v", err)
+		m.mu.Unlock()
 		return
 	}
 	client, err := Attach(context.Background(), wsURL, func(ev BridgeEvent) {
 		m.handleBridgeEvent(accountID, ev, 0)
 	})
 	if err != nil {
+		m.mu.Lock()
+		m.lastError = fmt.Sprintf("CDP attach error: %v", err)
+		m.mu.Unlock()
 		return
 	}
 
@@ -461,12 +511,15 @@ func (m *Manager) attachInteractiveCDP(accountID string) {
 }
 
 func (m *Manager) watchProcessExit(cmd *exec.Cmd, accountID string) {
-	_ = cmd.Wait()
+	err := cmd.Wait()
 	m.mu.Lock()
 	if m.browserCmd == cmd && m.activeAccount == accountID {
 		if m.cdpClient != nil {
 			_ = m.cdpClient.Close()
 			m.cdpClient = nil
+		}
+		if err != nil {
+			m.lastError = fmt.Sprintf("Chromium exited: %v", err)
 		}
 		m.browserCmd = nil
 		m.activeAccount = ""
@@ -478,23 +531,50 @@ func (m *Manager) watchProcessExit(cmd *exec.Cmd, accountID string) {
 
 func (m *Manager) ensureDisplayStackLocked() error {
 	if m.xvfbCmd == nil || m.xvfbCmd.Process == nil {
+		_ = os.Remove("/tmp/.X99-lock")
+		_ = os.Remove("/tmp/.X11-unix/X99")
 		xvfb := exec.Command("Xvfb", interactiveDisplay, "-screen", "0", "1366x860x24", "-ac", "+extension", "RANDR", "-nolisten", "tcp")
+		attachPrefixedLogs("xvfb", xvfb)
 		if err := xvfb.Start(); err != nil {
 			return fmt.Errorf("start Xvfb: %w", err)
 		}
 		m.xvfbCmd = xvfb
-		time.Sleep(450 * time.Millisecond)
+		go func(c *exec.Cmd) {
+			err := c.Wait()
+			log.Printf("[xvfb] exited: %v", err)
+			m.mu.Lock()
+			if m.xvfbCmd == c {
+				m.xvfbCmd = nil
+			}
+			m.mu.Unlock()
+		}(xvfb)
+
+		if !waitFileExists("/tmp/.X11-unix/X99", 5*time.Second) {
+			return errors.New("Xvfb :99 socket did not appear in /tmp/.X11-unix/X99")
+		}
 	}
+
 	if m.openboxCmd == nil || m.openboxCmd.Process == nil {
 		if obBin, err := exec.LookPath("openbox"); err == nil {
 			ob := exec.Command(obBin)
 			ob.Env = append(os.Environ(), "DISPLAY="+interactiveDisplay)
 			if err := ob.Start(); err == nil {
 				m.openboxCmd = ob
+				go func(c *exec.Cmd) {
+					_ = c.Wait()
+					m.mu.Lock()
+					if m.openboxCmd == c {
+						m.openboxCmd = nil
+					}
+					m.mu.Unlock()
+				}(ob)
 			}
 		}
 	}
-	if m.vncCmd == nil || m.vncCmd.Process == nil {
+
+	if m.vncCmd == nil || m.vncCmd.Process == nil || !isLocalPortOpen(interactiveVNCPort) {
+		killCmd(m.vncCmd)
+		m.vncCmd = nil
 		vnc := exec.Command(
 			"x11vnc",
 			"-display", interactiveDisplay,
@@ -506,13 +586,39 @@ func (m *Manager) ensureDisplayStackLocked() error {
 			"-xkb",
 			"-noxrecord",
 			"-noxdamage",
-			"-quiet",
+			"-bg", // keep standard foreground? No, remove -bg; wait: use foreground so Wait() tracks it
 		)
+		// Rebuild clean args without -bg
+		vnc = exec.Command(
+			"x11vnc",
+			"-display", interactiveDisplay,
+			"-rfbport", fmt.Sprintf("%d", interactiveVNCPort),
+			"-listen", "127.0.0.1",
+			"-forever",
+			"-shared",
+			"-nopw",
+			"-xkb",
+			"-noxrecord",
+			"-noxdamage",
+		)
+		attachPrefixedLogs("x11vnc", vnc)
 		if err := vnc.Start(); err != nil {
 			return fmt.Errorf("start x11vnc: %w", err)
 		}
 		m.vncCmd = vnc
-		waitLocalPort(interactiveVNCPort, 3*time.Second)
+		go func(c *exec.Cmd) {
+			err := c.Wait()
+			log.Printf("[x11vnc] exited: %v", err)
+			m.mu.Lock()
+			if m.vncCmd == c {
+				m.vncCmd = nil
+			}
+			m.mu.Unlock()
+		}(vnc)
+
+		if !waitLocalPort(interactiveVNCPort, 5*time.Second) {
+			return fmt.Errorf("x11vnc failed to listen on 127.0.0.1:%d", interactiveVNCPort)
+		}
 	}
 	return nil
 }
@@ -689,10 +795,11 @@ func buildChromiumArgs(profileDir string, cdpPort int, headless bool, targetURL 
 		"--remote-debugging-address=127.0.0.1",
 		"--no-sandbox",
 		"--disable-dev-shm-usage",
-		"--disable-gpu",
+		"--use-gl=angle",
+		"--use-angle=swiftshader",
+		"--enable-unsafe-swiftshader",
 		"--no-first-run",
 		"--no-default-browser-check",
-		"--disable-background-networking",
 		"--disable-features=TranslateUI",
 		"--disable-blink-features=AutomationControlled",
 		"--password-store=basic",
@@ -726,6 +833,26 @@ func detectBinary(preferred string, candidates []string) string {
 	return ""
 }
 
+func attachPrefixedLogs(tag string, cmd *exec.Cmd) {
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return
+	}
+	go pipeLines(tag, stderr)
+}
+
+func pipeLines(tag string, r io.ReadCloser) {
+	defer r.Close()
+	scanner := bufio.NewScanner(r)
+	count := 0
+	for scanner.Scan() {
+		count++
+		if count <= 30 {
+			log.Printf("[%s] %s", tag, scanner.Text())
+		}
+	}
+}
+
 func killCmd(cmd *exec.Cmd) {
 	if cmd != nil && cmd.Process != nil {
 		_ = cmd.Process.Kill()
@@ -733,16 +860,36 @@ func killCmd(cmd *exec.Cmd) {
 	}
 }
 
-func waitLocalPort(port int, timeout time.Duration) {
-	deadline := time.Now().Add(timeout)
+func isLocalPortOpen(port int) bool {
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	conn, err := net.DialTimeout("tcp", addr, 250*time.Millisecond)
+	if err == nil {
+		_ = conn.Close()
+		return true
+	}
+	return false
+}
+
+func waitLocalPort(port int, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if conn, err := net.DialTimeout("tcp", addr, 250*time.Millisecond); err == nil {
-			_ = conn.Close()
-			return
+		if isLocalPortOpen(port) {
+			return true
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
+	return false
+}
+
+func waitFileExists(path string, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(path); err == nil {
+			return true
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return false
 }
 
 func dirSizeBytes(root string) int64 {

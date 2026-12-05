@@ -356,6 +356,10 @@ func (s *Server) handleWorkspaceStatus(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
+func (s *Server) handleWorkspaceDebug(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.browserMgr.DebugStatus(r.Context()))
+}
+
 func (s *Server) handleWorkspaceStart(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	rec, err := s.store.GetAccount(r.Context(), id)

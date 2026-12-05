@@ -127,6 +127,19 @@ type BrowserStatus struct {
 	TotalProfileBytes  int64  `json:"total_profile_bytes"`
 }
 
+// WorkspaceDebugStatus exposes live Xvfb/VNC/Chromium/CDP diagnostics.
+type WorkspaceDebugStatus struct {
+	ActiveAccountID string `json:"active_account_id"`
+	XvfbRunning     bool   `json:"xvfb_running"`
+	VNCRunning      bool   `json:"vnc_running"`
+	VNCPortOpen     bool   `json:"vnc_port_open"`
+	ChromiumRunning bool   `json:"chromium_running"`
+	CDPConnected    bool   `json:"cdp_connected"`
+	CurrentURL      string `json:"current_url"`
+	PageTitle       string `json:"page_title"`
+	LastError       string `json:"last_error"`
+}
+
 // MuseProbeResult captures live HTTPS reachability & latency to https://muse.ai.
 type MuseProbeResult struct {
 	Online     bool   `json:"online"`

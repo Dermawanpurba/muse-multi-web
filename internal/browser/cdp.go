@@ -56,6 +56,14 @@ type SyncFailedPayload struct {
 	Reason string `json:"reason"`
 }
 
+// PageTargetInfo describes the active page target from Chromium DevTools HTTP /json/list.
+type PageTargetInfo struct {
+	URL                  string `json:"url"`
+	Title                string `json:"title"`
+	Type                 string `json:"type"`
+	WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
+}
+
 // ParseBridgeMessage parses raw JSON emitted by window.MuseWebBridge(...).
 func ParseBridgeMessage(raw string) (*BridgeEvent, error) {
 	var ev BridgeEvent
@@ -68,39 +76,42 @@ func ParseBridgeMessage(raw string) (*BridgeEvent, error) {
 	return &ev, nil
 }
 
-type cdpTarget struct {
-	ID                   string `json:"id"`
-	Type                 string `json:"type"`
-	URL                  string `json:"url"`
-	WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
+// GetPageTargetInfo returns the first page target metadata (URL, title, WS debugger URL).
+func GetPageTargetInfo(ctx context.Context, port int) (*PageTargetInfo, error) {
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d/json/list", port)
+	client := &http.Client{Timeout: 2 * time.Second}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	_ = resp.Body.Close()
+
+	var targets []PageTargetInfo
+	if err := json.Unmarshal(body, &targets); err != nil {
+		return nil, err
+	}
+	for _, t := range targets {
+		if t.Type == "page" && t.WebSocketDebuggerURL != "" {
+			return &t, nil
+		}
+	}
+	return nil, errors.New("no page target found")
 }
 
 // WaitForPageTarget polls Chromium's local DevTools HTTP endpoint on 127.0.0.1 until a page target is ready.
 func WaitForPageTarget(ctx context.Context, port int) (string, error) {
-	endpoint := fmt.Sprintf("http://127.0.0.1:%d/json/list", port)
-	client := &http.Client{Timeout: 2 * time.Second}
-
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 
 	for {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-		if err == nil {
-			if resp, reqErr := client.Do(req); reqErr == nil {
-				body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-				_ = resp.Body.Close()
-
-				var targets []cdpTarget
-				if json.Unmarshal(body, &targets) == nil {
-					for _, t := range targets {
-						if t.Type == "page" && t.WebSocketDebuggerURL != "" {
-							return t.WebSocketDebuggerURL, nil
-						}
-					}
-				}
-			}
+		if info, err := GetPageTargetInfo(ctx, port); err == nil && info.WebSocketDebuggerURL != "" {
+			return info.WebSocketDebuggerURL, nil
 		}
-
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
@@ -117,8 +128,8 @@ type CDPClient struct {
 	done    chan struct{}
 }
 
-// Attach connects to a Chromium page WebSocket debugger URL, installs the Muse observer binding,
-// and streams incoming MuseWebBridge events to onEvent until closed.
+// Attach connects to a Chromium page WebSocket debugger URL, installs the Muse observer binding
+// after Page.loadEventFired (without interfering with initial hydration), and streams events.
 func Attach(ctx context.Context, wsURL string, onEvent func(BridgeEvent)) (*CDPClient, error) {
 	dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second}
 	conn, _, err := dialer.DialContext(ctx, wsURL, nil)
@@ -133,11 +144,10 @@ func Attach(ctx context.Context, wsURL string, onEvent func(BridgeEvent)) (*CDPC
 
 	go c.readLoop(onEvent)
 
-	// Enable domains and register MuseWebBridge binding + persistent document script
 	_ = c.sendCommand("Page.enable", nil)
 	_ = c.sendCommand("Runtime.enable", nil)
 	_ = c.sendCommand("Runtime.addBinding", map[string]any{"name": "MuseWebBridge"})
-	_ = c.sendCommand("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": ObserverScript})
+	// Inject on current document if already loaded (ObserverScript guards against double bootstrap & non-muse hosts)
 	_ = c.Evaluate(ctx, ObserverScript)
 
 	return c, nil
@@ -152,6 +162,16 @@ func (c *CDPClient) Evaluate(_ context.Context, expr string) error {
 		"expression":    expr,
 		"awaitPromise":  false,
 		"returnByValue": false,
+	})
+}
+
+// Navigate instructs Chromium to navigate the active page to targetURL.
+func (c *CDPClient) Navigate(_ context.Context, targetURL string) error {
+	if c == nil {
+		return errors.New("cdp client is nil")
+	}
+	return c.sendCommand("Page.navigate", map[string]any{
+		"url": targetURL,
 	})
 }
 
@@ -211,8 +231,7 @@ func (c *CDPClient) readLoop(onEvent func(BridgeEvent)) {
 					onEvent(*ev)
 				}
 			}
-		} else if env.Method == "Page.frameNavigated" {
-			// Re-ensure observer on SPA/frame navigation
+		} else if env.Method == "Page.loadEventFired" {
 			_ = c.sendCommand("Runtime.evaluate", map[string]any{
 				"expression": ObserverScript,
 			})

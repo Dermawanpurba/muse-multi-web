@@ -65,6 +65,7 @@ func NewServer(cfg *config.Config, store *db.Store, authMgr *auth.Manager, synce
 
 	// Remote Chromium Workspace + noVNC endpoints
 	protectedAPI.HandleFunc("GET /api/workspace/status", s.handleWorkspaceStatus)
+	protectedAPI.HandleFunc("GET /api/workspace/debug", s.handleWorkspaceDebug)
 	protectedAPI.HandleFunc("POST /api/workspace/stop", s.handleWorkspaceStop)
 	protectedAPI.HandleFunc("POST /api/workspace/{id}/start", s.handleWorkspaceStart)
 	protectedAPI.HandleFunc("POST /api/workspace/{id}/action", s.handleWorkspaceAction)

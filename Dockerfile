@@ -40,7 +40,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 COPY --from=go-builder /out/muse-multi-web /usr/local/bin/muse-multi-web
 
-RUN printf '#!/bin/sh\nset -e\nDATA_PATH="${DATA_DIR:-/app/data}"\nmkdir -p "$DATA_PATH/profiles"\nchown -R muse:muse "$DATA_PATH" /home/muse 2>/dev/null || true\nexec gosu muse /usr/local/bin/muse-multi-web "$@"\n' > /usr/local/bin/entrypoint.sh \
+RUN printf '#!/bin/sh\nset -e\nDATA_PATH="${DATA_DIR:-/app/data}"\nmkdir -p "$DATA_PATH/profiles" /tmp/.X11-unix\nchmod 1777 /tmp/.X11-unix\nrm -f /tmp/.X99-lock /tmp/.X11-unix/X99\nchown -R muse:muse "$DATA_PATH" /home/muse 2>/dev/null || true\nexec gosu muse /usr/local/bin/muse-multi-web "$@"\n' > /usr/local/bin/entrypoint.sh \
     && chmod +x /usr/local/bin/entrypoint.sh
 
 ENV APP_PORT=8080 \

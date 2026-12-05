@@ -5,6 +5,7 @@ import type {
   CombinedPoolSummary,
   MuseProbeResult,
   TelemetrySnapshot,
+  WorkspaceDebugStatus,
 } from './types'
 
 export class ApiError extends Error {
@@ -115,6 +116,7 @@ export const api = {
       body: JSON.stringify(settings),
     }),
   workspaceStatus: () => request<{ browser_status: BrowserStatus }>('/api/workspace/status'),
+  workspaceDebug: () => request<WorkspaceDebugStatus>('/api/workspace/debug'),
   startWorkspace: (id: string) =>
     request<{ browser_status: BrowserStatus; vnc_url: string }>(`/api/workspace/${encodeURIComponent(id)}/start`, {
       method: 'POST',
@@ -123,7 +125,7 @@ export const api = {
     request<{ browser_status: BrowserStatus }>('/api/workspace/stop', {
       method: 'POST',
     }),
-  workspaceAction: (id: string, action: 'chats' | 'search' | 'settings' | 'sync') =>
+  workspaceAction: (id: string, action: 'chats' | 'search' | 'settings' | 'sync' | 'reload' | 'home') =>
     request<{ triggered: boolean }>(`/api/workspace/${encodeURIComponent(id)}/action`, {
       method: 'POST',
       body: JSON.stringify({ action }),

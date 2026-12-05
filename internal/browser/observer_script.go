@@ -272,6 +272,17 @@ const ObserverScript = `(function() {
       var url = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || '';
       var res = await window.__museRawFetch.apply(window, args);
       try {
+        var ct = '';
+        try { ct = (res.headers && res.headers.get('content-type') || '').toLowerCase(); } catch (e) {}
+        if (ct.indexOf('text/event-stream') !== -1 || ct.indexOf('image/') !== -1 || ct.indexOf('video/') !== -1 || ct.indexOf('audio/') !== -1 || ct.indexOf('octet-stream') !== -1 || ct.indexOf('wasm') !== -1) {
+          if (/\/api\/hatch\/.*(chat|message|run|agent|stream)/i.test(url)) {
+            if (window.__musePostChatTimer) clearTimeout(window.__musePostChatTimer);
+            window.__musePostChatTimer = setTimeout(function() {
+              window.__museSyncUsageNow(false);
+            }, 3000);
+          }
+          return res;
+        }
         if (url && url.indexOf('/api/session') !== -1) {
           var sClone = res.clone();
           sClone.json().then(function(sData) {
@@ -288,17 +299,12 @@ const ObserverScript = `(function() {
         } else if (res.status === 401 && url && url.indexOf('muse.ai') !== -1) {
           sendBridge('session', { vm_state: '', vm_name: '', expired: true });
         }
-        if (url && (url === '/' || url.indexOf('muse.ai/') !== -1) && url.indexOf('/api/falco') === -1) {
+        if (url && (url === '/' || url.indexOf('muse.ai/') !== -1) && url.indexOf('/api/falco') === -1 && ct.indexOf('text/x-component') !== -1) {
           var clone = res.clone();
           clone.text().then(function(txt) {
             var subParsed = parseRscText(txt);
             if (subParsed) {
               emitQuota(subParsed, false);
-            } else if (/\/api\/hatch\/.*(chat|message|run|agent|stream)/i.test(url)) {
-              if (window.__musePostChatTimer) clearTimeout(window.__musePostChatTimer);
-              window.__musePostChatTimer = setTimeout(function() {
-                window.__museSyncUsageNow(false);
-              }, 2200);
             }
           }).catch(function() {});
         }
@@ -424,9 +430,16 @@ const ObserverScript = `(function() {
 
     if (!window.__museInitialSyncScheduled) {
       window.__museInitialSyncScheduled = true;
-      setTimeout(function() {
-        window.__museSyncUsageNow(false);
-      }, 1500);
+      var runInitialSync = function() {
+        setTimeout(function() {
+          window.__museSyncUsageNow(false);
+        }, 3000);
+      };
+      if (document.readyState === 'complete') {
+        runInitialSync();
+      } else {
+        window.addEventListener('load', runInitialSync, { once: true });
+      }
     }
   }
 

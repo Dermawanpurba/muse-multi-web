@@ -95,6 +95,18 @@ export interface BrowserStatus {
   total_profile_bytes: number
 }
 
+export interface WorkspaceDebugStatus {
+  active_account_id: string
+  xvfb_running: boolean
+  vnc_running: boolean
+  vnc_port_open: boolean
+  chromium_running: boolean
+  cdp_connected: boolean
+  current_url: string
+  page_title: string
+  last_error: string
+}
+
 export interface TelemetrySnapshot {
   go_heap_alloc_mb: number
   go_heap_sys_mb: number

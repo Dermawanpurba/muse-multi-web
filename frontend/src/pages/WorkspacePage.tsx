@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import {
+  Activity,
   ExternalLink,
+  Home,
   MessageSquare,
   Monitor,
   Moon,
@@ -11,7 +13,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { api } from '../api'
-import type { AccountDTO, BrowserStatus } from '../types'
+import type { AccountDTO, BrowserStatus, WorkspaceDebugStatus } from '../types'
 
 interface WorkspacePageProps {
   accounts: AccountDTO[]
@@ -41,12 +43,26 @@ export function WorkspacePage({
   const [statusError, setStatusError] = useState('')
   const [sleeping, setSleeping] = useState(false)
   const [reloadNonce, setReloadNonce] = useState(0)
+  const [showDiag, setShowDiag] = useState(false)
+  const [debugInfo, setDebugInfo] = useState<WorkspaceDebugStatus | null>(null)
 
   const currentAccount =
     accounts.find((a) => a.id === selectedAccountId) ||
     accounts.find((a) => a.id === bestAccountId) ||
     accounts[0] ||
     null
+
+  const refreshDebug = async () => {
+    try {
+      const dbg = await api.workspaceDebug()
+      setDebugInfo(dbg)
+      if (dbg.last_error) {
+        setStatusError(dbg.last_error)
+      }
+    } catch {
+      // ignore background debug errors
+    }
+  }
 
   useEffect(() => {
     if (!currentAccount) return
@@ -61,6 +77,9 @@ export function WorkspacePage({
         if (cancelled) return
         setVncUrl(res.vnc_url)
         onRefreshAccounts()
+        window.setTimeout(() => {
+          if (!cancelled) refreshDebug()
+        }, 2500)
       })
       .catch((err) => {
         if (cancelled) return
@@ -82,13 +101,16 @@ export function WorkspacePage({
     onRefreshAccounts()
   }
 
-  const handleQuickAction = async (action: 'chats' | 'search' | 'settings' | 'sync') => {
+  const handleQuickAction = async (action: 'chats' | 'search' | 'settings' | 'sync' | 'reload' | 'home') => {
     if (!currentAccount) return
     if (action === 'sync') {
       onSyncAccount(currentAccount.id)
       return
     }
     await api.workspaceAction(currentAccount.id, action).catch(() => {})
+    if (action === 'home' || action === 'reload') {
+      window.setTimeout(refreshDebug, 1500)
+    }
   }
 
   if (!currentAccount) {
@@ -167,7 +189,7 @@ export function WorkspacePage({
           )}
         </div>
 
-        {/* Quick-Bar Actions (ported from Android muse-multi) */}
+        {/* Quick-Bar Actions */}
         <div className="flex items-center gap-1.5 flex-wrap">
           <button
             type="button"
@@ -218,6 +240,23 @@ export function WorkspacePage({
           </button>
           <button
             type="button"
+            onClick={() => {
+              const next = !showDiag
+              setShowDiag(next)
+              if (next) refreshDebug()
+            }}
+            className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 border cursor-pointer min-h-[36px]"
+            style={{
+              backgroundColor: showDiag ? '#1f2d25' : '#1a221d',
+              borderColor: 'var(--ws-border)',
+              color: showDiag ? 'var(--mint-primary)' : 'var(--ws-text-secondary)',
+            }}
+          >
+            <Activity className="w-3.5 h-3.5" />
+            Diagnostik
+          </button>
+          <button
+            type="button"
             onClick={() => setReloadNonce((n) => n + 1)}
             aria-label="Muat ulang workspace"
             title="Muat Ulang Tampilan"
@@ -228,6 +267,48 @@ export function WorkspacePage({
           </button>
         </div>
       </header>
+
+      {/* Live Diagnostics Strip */}
+      {showDiag && (
+        <div
+          className="px-4 py-2.5 text-xs border-b flex flex-wrap items-center justify-between gap-2"
+          style={{ backgroundColor: '#0e1411', borderColor: 'var(--ws-border)', color: 'var(--ws-text-secondary)' }}
+        >
+          <div className="flex flex-wrap items-center gap-3 font-mono-num">
+            <span>Xvfb: <strong className="text-white">{debugInfo?.xvfb_running ? 'ON' : 'OFF'}</strong></span>
+            <span>x11vnc: <strong className="text-white">{debugInfo?.vnc_running ? 'ON' : 'OFF'}</strong></span>
+            <span>Port 5900: <strong className={debugInfo?.vnc_port_open ? 'text-[#7BF1A8]' : 'text-[#F4768B]'}>{debugInfo?.vnc_port_open ? 'OPEN' : 'CLOSED'}</strong></span>
+            <span>Chromium: <strong className="text-white">{debugInfo?.chromium_running ? 'ON' : 'OFF'}</strong></span>
+            <span>CDP: <strong className="text-white">{debugInfo?.cdp_connected ? 'ON' : 'OFF'}</strong></span>
+            {debugInfo?.current_url && (
+              <span className="truncate max-w-xs">URL: <strong className="text-white">{debugInfo.current_url}</strong></span>
+            )}
+            {debugInfo?.last_error && (
+              <span className="text-[#F4768B]">Error: {debugInfo.last_error}</span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleQuickAction('home')}
+              className="px-2.5 py-1 rounded-lg font-bold inline-flex items-center gap-1 cursor-pointer"
+              style={{ backgroundColor: '#1f2923', color: 'var(--mint-primary)' }}
+            >
+              <Home className="w-3 h-3" />
+              Buka muse.ai
+            </button>
+            <button
+              type="button"
+              onClick={() => handleQuickAction('reload')}
+              className="px-2.5 py-1 rounded-lg font-bold inline-flex items-center gap-1 cursor-pointer"
+              style={{ backgroundColor: '#1f2923', color: '#fff' }}
+            >
+              <RefreshCw className="w-3 h-3" />
+              Reload Page
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main Live Chromium noVNC Viewport */}
       <div className="flex-1 relative bg-[#060A07] flex items-center justify-center">
@@ -260,7 +341,7 @@ export function WorkspacePage({
         ) : statusError || !browserStatus?.vnc_available ? (
           <div className="card-elevated-dark rounded-3xl p-8 max-w-lg text-center space-y-4 m-4">
             <ShieldAlert className="w-10 h-10 mx-auto" style={{ color: '#F4768B' }} />
-            <h2 className="text-lg font-extrabold text-white">Remote Chromium Belum Tersedia di Host Ini</h2>
+            <h2 className="text-lg font-extrabold text-white">Remote Chromium Bermasalah / Tidak Tersedia</h2>
             <p className="text-sm leading-relaxed" style={{ color: 'var(--ws-text-secondary)' }}>
               {statusError || 'Mesin ini tidak menjalankan Xvfb + Chromium + noVNC (mode ini aktif otomatis di dalam container Docker Coolify).'}
             </p>
