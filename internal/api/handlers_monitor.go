@@ -26,11 +26,11 @@ func (s *Server) handleTelemetry(w http.ResponseWriter, r *http.Request) {
 	}
 
 	activity, err := s.store.GetRecentDailyActivity(ctx, 7)
-	if err != nil {
+	if err != nil || activity == nil {
 		activity = []models.DailyActivityPoint{}
 	}
 	logs, err := s.store.ListSyncLogs(ctx, 30)
-	if err != nil {
+	if err != nil || logs == nil {
 		logs = []models.SyncLog{}
 	}
 	settings, err := s.store.GetAppSettings(ctx, s.cfg.SyncIntervalSeconds)

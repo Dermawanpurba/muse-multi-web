@@ -155,7 +155,7 @@ func (s *Store) ListAccounts(ctx context.Context) ([]models.AccountRecord, error
 	}
 	defer rows.Close()
 
-	var result []models.AccountRecord
+	result := make([]models.AccountRecord, 0)
 	for rows.Next() {
 		rec, err := scanAccount(rows)
 		if err != nil {
@@ -367,7 +367,7 @@ func (s *Store) ListSyncLogs(ctx context.Context, limit int) ([]models.SyncLog, 
 	}
 	defer rows.Close()
 
-	var logs []models.SyncLog
+	logs := make([]models.SyncLog, 0)
 	for rows.Next() {
 		var l models.SyncLog
 		if err := rows.Scan(&l.ID, &l.AccountID, &l.AccountLabel, &l.Status, &l.HTTPStatus, &l.Message, &l.LatencyMs, &l.CreatedAt); err != nil {

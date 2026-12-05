@@ -22,8 +22,10 @@ export function MonitorPage({
   onRefresh,
 }: MonitorPageProps) {
   const skeletonAnim = useSkeletonAnimate()
-  const maxDaily = Math.max(1, ...(telemetry?.daily_activity.map((d) => d.count) || [1]))
-  const scheduledAccounts = accounts.filter((a) => a.scheduled_tasks && a.scheduled_tasks.length > 0)
+  const dailyActivity = telemetry?.daily_activity ?? []
+  const recentLogs = telemetry?.recent_logs ?? []
+  const maxDaily = Math.max(1, ...(dailyActivity.map((d) => d.count)))
+  const scheduledAccounts = (accounts || []).filter((a) => a.scheduled_tasks && a.scheduled_tasks.length > 0)
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
@@ -85,25 +87,25 @@ export function MonitorPage({
             <div className="rounded-2xl p-4" style={{ backgroundColor: 'var(--teal-bg)' }}>
               <div className="text-xs font-bold uppercase" style={{ color: 'var(--teal-ink)' }}>VM Live</div>
               <div className="text-2xl font-extrabold font-mono-num mt-1" style={{ color: 'var(--teal-ink)' }}>
-                {telemetry?.pool_summary.live_vm_count ?? 0}
+                {telemetry?.pool_summary?.live_vm_count ?? 0}
               </div>
             </div>
             <div className="rounded-2xl p-4" style={{ backgroundColor: 'var(--surface-sand)' }}>
               <div className="text-xs font-bold uppercase" style={{ color: 'var(--text-secondary)' }}>Akun Aktif</div>
               <div className="text-2xl font-extrabold font-mono-num mt-1">
-                {telemetry?.pool_summary.healthy_accounts ?? 0}
+                {telemetry?.pool_summary?.healthy_accounts ?? 0}
               </div>
             </div>
             <div className="rounded-2xl p-4" style={{ backgroundColor: 'var(--pink-bg)' }}>
               <div className="text-xs font-bold uppercase" style={{ color: 'var(--danger-ink)' }}>Expired 401</div>
               <div className="text-2xl font-extrabold font-mono-num mt-1" style={{ color: 'var(--danger-ink)' }}>
-                {telemetry?.pool_summary.expired_accounts ?? 0}
+                {telemetry?.pool_summary?.expired_accounts ?? 0}
               </div>
             </div>
             <div className="rounded-2xl p-4" style={{ backgroundColor: 'var(--orange-bg)' }}>
               <div className="text-xs font-bold uppercase" style={{ color: 'var(--orange-ink)' }}>Approvals</div>
               <div className="text-2xl font-extrabold font-mono-num mt-1" style={{ color: 'var(--orange-ink)' }}>
-                {telemetry?.pool_summary.total_pending_approvals ?? 0}
+                {telemetry?.pool_summary?.total_pending_approvals ?? 0}
               </div>
             </div>
           </div>
@@ -166,20 +168,20 @@ export function MonitorPage({
               <span
                 className="px-2.5 py-1 rounded-full text-xs font-bold"
                 style={
-                  telemetry?.muse_probe.online
+                  telemetry?.muse_probe?.online
                     ? { backgroundColor: 'var(--teal-bg)', color: 'var(--teal-ink)' }
                     : { backgroundColor: 'var(--pink-bg)', color: 'var(--danger-ink)' }
                 }
               >
-                {telemetry?.muse_probe.online ? 'ONLINE' : 'OFFLINE'}
+                {telemetry?.muse_probe?.online ? 'ONLINE' : 'OFFLINE'}
               </span>
               <span className="text-xl font-extrabold font-mono-num">
-                {telemetry?.muse_probe.latency_ms ?? 0} ms
+                {telemetry?.muse_probe?.latency_ms ?? 0} ms
               </span>
             </div>
             <p className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
-              HTTP <span className="font-mono-num font-bold">{telemetry?.muse_probe.http_status || '-'}</span> · Dicek:{' '}
-              {formatDateId(telemetry?.muse_probe.checked_at ?? 0)}
+              HTTP <span className="font-mono-num font-bold">{telemetry?.muse_probe?.http_status || '-'}</span> · Dicek:{' '}
+              {formatDateId(telemetry?.muse_probe?.checked_at ?? 0)}
             </p>
           </section>
         </div>
@@ -190,7 +192,7 @@ export function MonitorPage({
             Aktivitas Buka Workspace (7 Hari Terakhir)
           </h2>
           <div className="grid grid-cols-7 gap-3 items-end h-36 pt-4">
-            {(telemetry?.daily_activity || []).map((pt) => {
+            {dailyActivity.map((pt) => {
               const pct = Math.max(8, Math.round((pt.count / maxDaily) * 100))
               return (
                 <div key={pt.day_key} className="flex flex-col items-center justify-end h-full gap-1.5">
@@ -222,11 +224,11 @@ export function MonitorPage({
               Riwayat Sinkronisasi Terbaru
             </h2>
             <span className="text-xs font-mono-num font-semibold" style={{ color: 'var(--text-muted)' }}>
-              {telemetry?.recent_logs.length ?? 0} entri
+              {recentLogs.length} entri
             </span>
           </div>
 
-          {!telemetry || telemetry.recent_logs.length === 0 ? (
+          {!telemetry || recentLogs.length === 0 ? (
             <div className="p-8 text-center text-sm font-medium flex flex-col items-center gap-2" style={{ color: 'var(--text-muted)' }}>
               <ShieldAlert className="w-6 h-6" />
               Belum ada riwayat sinkronisasi. Klik Sync pada kartu akun untuk memulai.
@@ -245,7 +247,7 @@ export function MonitorPage({
                   </tr>
                 </thead>
                 <tbody>
-                  {telemetry.recent_logs.map((log) => (
+                  {recentLogs.map((log) => (
                     <tr key={log.id} className="border-b last:border-b-0 hover:bg-[#faf4df]/45" style={{ borderColor: '#e2e8f0' }}>
                       <td className="py-3 px-4 font-bold">{log.account_label}</td>
                       <td className="py-3 px-4">
