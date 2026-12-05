@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 
 func main() {
 	hashPwFlag := flag.String("hash-password", "", "Generate an Argon2id password hash for ADMIN_PASSWORD_HASH and exit")
+	hashPwB64Flag := flag.String("hash-password-b64", "", "Generate a Base64-encoded Argon2id hash (safe from Docker Compose $ interpolation) and exit")
 	envFileFlag := flag.String("env-file", ".env", "Optional .env file path")
 	flag.Parse()
 
@@ -32,6 +34,14 @@ func main() {
 			log.Fatalf("hash-password error: %v", err)
 		}
 		fmt.Println(hash)
+		return
+	}
+	if *hashPwB64Flag != "" {
+		hash, err := crypto.HashPassword(*hashPwB64Flag)
+		if err != nil {
+			log.Fatalf("hash-password-b64 error: %v", err)
+		}
+		fmt.Println(base64.StdEncoding.EncodeToString([]byte(hash)))
 		return
 	}
 	if envPw := strings.TrimSpace(os.Getenv("HASH_PASSWORD_INPUT")); envPw != "" {

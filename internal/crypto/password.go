@@ -36,9 +36,28 @@ func HashPassword(password string) (string, error) {
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version, argonMemory, argonTime, argonThreads, saltB64, hashB64), nil
 }
 
-// VerifyPassword verifies a plaintext password against a PHC-formatted Argon2id hash in constant time.
+// NormalizePasswordHash decodes a Base64-encoded Argon2id PHC string if needed
+// (prevents Docker Compose `$` variable interpolation issues).
+func NormalizePasswordHash(encoded string) string {
+	trimmed := strings.TrimSpace(encoded)
+	if strings.HasPrefix(trimmed, "$argon2id$") || trimmed == "" {
+		return trimmed
+	}
+	for _, dec := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding} {
+		if raw, err := dec.DecodeString(trimmed); err == nil {
+			decoded := strings.TrimSpace(string(raw))
+			if strings.HasPrefix(decoded, "$argon2id$") {
+				return decoded
+			}
+		}
+	}
+	return trimmed
+}
+
+// VerifyPassword verifies a plaintext password against a PHC-formatted (or Base64-wrapped) Argon2id hash in constant time.
 func VerifyPassword(password, encodedHash string) (bool, error) {
-	parts := strings.Split(strings.TrimSpace(encodedHash), "$")
+	normalized := NormalizePasswordHash(encodedHash)
+	parts := strings.Split(normalized, "$")
 	if len(parts) != 6 || parts[1] != "argon2id" {
 		return false, errors.New("unsupported or malformed password hash format")
 	}

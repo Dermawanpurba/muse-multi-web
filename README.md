@@ -18,10 +18,10 @@ Diadaptasi dari konsep Android [gustitriprayoga/muse-multi](https://github.com/g
 
 ## Cara Deploy ke Coolify
 
-1. **Buat Resource Baru → Dockerfile** dari repositori proyek ini.
+1. **Buat Resource Baru → Dockerfile atau Docker Compose** dari repositori proyek ini.
 2. **Port & Healthcheck:**
-   - Port Exposes: `8080`
-   - Healthcheck Path: `/api/health`
+   - **Ports Exposes:** `8080` (Coolify merutekan traffic melalui jaringan internal Docker ke `expose: "8080"`, tanpa bentrok port host `8080`).
+   - **Healthcheck Path:** `/api/health`
 3. **Persistent Storage (Wajib):**
    - Mount Volume ke container path: `/app/data` (menyimpan database `muse-multi.db` SQLite WAL).
 4. **Environment Variables di Coolify:**
@@ -30,7 +30,7 @@ Diadaptasi dari konsep Android [gustitriprayoga/muse-multi](https://github.com/g
    - `DATA_DIR=/app/data`
    - `COOKIE_SECURE=true` (gunakan `true` di balik domain HTTPS Coolify)
    - `ADMIN_USERNAME=admin`
-   - `ADMIN_PASSWORD_HASH=<hasil dari ./muse-multi-web -hash-password "PasswordKuatKamu">`
+   - `ADMIN_PASSWORD_HASH=<hasil dari -hash-password-b64>` *(sangat disarankan memakai format Base64 agar simbol `$` pada `$argon2id$...` tidak di-interpolate oleh Docker Compose; atau centang **"Is Literal?"** di Coolify)*
    - `VAULT_ENCRYPTION_KEY=<64 karakter hex acak>`
    - `SESSION_SECRET=<64 karakter hex acak>`
    - `SYNC_INTERVAL_SECONDS=300`
@@ -40,8 +40,8 @@ Diadaptasi dari konsep Android [gustitriprayoga/muse-multi](https://github.com/g
 Di lokal atau terminal server:
 
 ```bash
-# Generate Argon2id hash untuk ADMIN_PASSWORD_HASH
-go run ./cmd/server -hash-password "PasswordKuatKamu"
+# Generate Argon2id hash terbungkus Base64 (aman untuk Coolify / Docker Compose)
+go run ./cmd/server -hash-password-b64 "PasswordKuatKamu"
 
 # Generate 64-char hex random untuk VAULT_ENCRYPTION_KEY & SESSION_SECRET (Linux/macOS)
 openssl rand -hex 32

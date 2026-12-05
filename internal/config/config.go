@@ -7,6 +7,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"muse-multi-web/internal/crypto"
 )
 
 // Config holds validated runtime configuration loaded from OS environment and optional .env file.
@@ -46,12 +48,19 @@ func Load(envPath string) (*Config, error) {
 		return nil, errors.New("ADMIN_USERNAME must not be empty")
 	}
 
-	adminHash := strings.TrimSpace(os.Getenv("ADMIN_PASSWORD_HASH"))
+	rawAdminHash := strings.TrimSpace(os.Getenv("ADMIN_PASSWORD_HASH"))
+	if rawAdminHash == "" {
+		rawAdminHash = strings.TrimSpace(os.Getenv("ADMIN_PASSWORD_HASH_B64"))
+	}
+	adminHash := crypto.NormalizePasswordHash(rawAdminHash)
 	vaultKey := strings.TrimSpace(os.Getenv("VAULT_ENCRYPTION_KEY"))
 	sessionSecret := strings.TrimSpace(os.Getenv("SESSION_SECRET"))
 
 	if isMissingOrPlaceholder(adminHash) {
-		return nil, errors.New("ADMIN_PASSWORD_HASH is missing or placeholder; generate one with -hash-password")
+		return nil, errors.New("ADMIN_PASSWORD_HASH (or ADMIN_PASSWORD_HASH_B64) is missing or placeholder; generate one with -hash-password-b64")
+	}
+	if !strings.HasPrefix(adminHash, "$argon2id$") {
+		return nil, errors.New("ADMIN_PASSWORD_HASH is malformed (if using Docker Compose/Coolify, enable 'Is Literal?' or use Base64 via -hash-password-b64)")
 	}
 	if isMissingOrPlaceholder(vaultKey) || len(vaultKey) < 32 {
 		return nil, errors.New("VAULT_ENCRYPTION_KEY is missing or shorter than 32 characters")

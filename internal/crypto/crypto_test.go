@@ -1,6 +1,7 @@
 package crypto
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
 )
@@ -63,6 +64,12 @@ func TestArgon2PasswordHashAndVerify(t *testing.T) {
 	ok, err := VerifyPassword("MuseVault#2026", hash1)
 	if err != nil || !ok {
 		t.Fatalf("expected valid password to pass, ok=%v err=%v", ok, err)
+	}
+
+	b64Hash := base64.StdEncoding.EncodeToString([]byte(hash1))
+	okB64, err := VerifyPassword("MuseVault#2026", b64Hash)
+	if err != nil || !okB64 {
+		t.Fatalf("expected base64-wrapped Argon2id hash to pass, ok=%v err=%v", okB64, err)
 	}
 
 	okWrong, err := VerifyPassword("WrongPassword", hash1)
