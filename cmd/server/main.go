@@ -21,6 +21,7 @@ import (
 	"muse-multi-web/internal/crypto"
 	"muse-multi-web/internal/db"
 	"muse-multi-web/internal/muse"
+	"muse-multi-web/internal/router"
 )
 
 func main() {
@@ -75,6 +76,7 @@ func main() {
 	defer browserMgr.Close()
 	museClient := muse.NewClient()
 	syncer := muse.NewSyncer(store, vault, museClient, browserMgr, cfg.SyncIntervalSeconds)
+	gateway := router.NewGateway(store, syncer, browserMgr)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -82,7 +84,7 @@ func main() {
 	syncer.Start(ctx)
 	browserMgr.StartIdleWatcher(ctx, 30)
 
-	handler := api.NewServer(cfg, store, authMgr, syncer, museClient, browserMgr)
+	handler := api.NewServer(cfg, store, authMgr, syncer, museClient, browserMgr, gateway)
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Port),
 		Handler:           handler,
