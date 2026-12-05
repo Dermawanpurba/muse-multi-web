@@ -1,0 +1,113 @@
+export type AccountStatus = 'ACTIVE' | 'NEW'
+
+export type AccentId = 'mint' | 'amber' | 'coral' | 'lavender' | 'emerald' | 'cyan'
+
+export interface UsageQuota {
+  plan_name: string
+  weekly_used_percent: number | null
+  weekly_reset_text: string
+  additional_used_percent: number | null
+  additional_left_text: string
+  additional_permanent: boolean
+  synced_at_epoch_ms: number
+}
+
+export interface AccountDTO {
+  id: string
+  label: string
+  accent_id: AccentId
+  status: AccountStatus
+  target_url: string
+  has_cookies: boolean
+  cookie_count: number
+  cookie_names: string[]
+  detected_name: string
+  vm_state: string
+  vm_name: string
+  session_expired: boolean
+  unread_count: number
+  pending_approvals_count: number
+  scheduled_tasks: string[]
+  usage_quota: UsageQuota | null
+  remaining_weekly_percent: number
+  health_score: number
+  open_count: number
+  last_opened_at: number
+  last_synced_at: number
+  sync_error: string
+  consecutive_failures: number
+  created_at: number
+  updated_at: number
+}
+
+export interface CombinedPoolSummary {
+  total_accounts: number
+  healthy_accounts: number
+  expired_accounts: number
+  new_accounts: number
+  live_vm_count: number
+  total_unread: number
+  total_pending_approvals: number
+  avg_remaining_weekly_percent: number
+  total_remaining_weekly_percent: number
+  max_weekly_capacity_percent: number
+  additional_active_count: number
+  best_account_id: string
+  best_account_label: string
+  best_account_remaining_percent: number
+}
+
+export interface DailyActivityPoint {
+  day_key: string
+  day_label: string
+  count: number
+}
+
+export interface SyncLog {
+  id: number
+  account_id: string
+  account_label: string
+  status: 'OK' | 'EXPIRED' | 'RATE_LIMIT' | 'CHALLENGE' | 'ERROR'
+  http_status: number
+  message: string
+  latency_ms: number
+  created_at: number
+}
+
+export interface MuseProbeResult {
+  online: boolean
+  http_status: number
+  latency_ms: number
+  checked_at: number
+  error?: string
+}
+
+export interface TelemetrySnapshot {
+  go_heap_alloc_mb: number
+  go_heap_sys_mb: number
+  go_goroutines: number
+  db_size_bytes: number
+  total_accounts: number
+  encrypted_accounts: number
+  next_sync_at_epoch_ms: number
+  sync_interval_seconds: number
+  background_sync_enabled: boolean
+  muse_probe: MuseProbeResult
+  daily_activity: DailyActivityPoint[]
+  recent_logs: SyncLog[]
+  pool_summary: CombinedPoolSummary
+}
+
+export interface AppSettings {
+  sync_interval_seconds: number
+  background_sync_enabled: boolean
+}
+
+export const ACCENT_PRESETS: Record<AccentId, { label: string; color: string; bg: string; ink: string }> = {
+  mint: { label: 'Teal', color: '#2A7566', bg: '#E6F4EF', ink: '#14493F' },
+  amber: { label: 'Yellow', color: '#F6B531', bg: '#FFF6D4', ink: '#5C3D00' },
+  coral: { label: 'Pink', color: '#F4768B', bg: '#FFEDEF', ink: '#A3203E' },
+  lavender: { label: 'Violet', color: '#4F49C4', bg: '#EEEDFF', ink: '#4F49C4' },
+  emerald: { label: 'Orange', color: '#F59A5B', bg: '#FFEBDB', ink: '#6E3300' },
+  cyan: { label: 'Sky', color: '#0284C7', bg: '#E0F2FE', ink: '#0369A1' },
+}

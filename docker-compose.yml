@@ -1,0 +1,30 @@
+services:
+  muse-multi-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: muse-multi-web
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    environment:
+      APP_PORT: 8080
+      APP_ENV: ${APP_ENV:-production}
+      DATA_DIR: /app/data
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH}
+      VAULT_ENCRYPTION_KEY: ${VAULT_ENCRYPTION_KEY}
+      SESSION_SECRET: ${SESSION_SECRET}
+      SYNC_INTERVAL_SECONDS: ${SYNC_INTERVAL_SECONDS:-300}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+    volumes:
+      - muse_data:/app/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  muse_data:

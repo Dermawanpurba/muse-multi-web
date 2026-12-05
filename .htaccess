@@ -1,0 +1,5 @@
+Options -Indexes
+
+<FilesMatch "^(\.env(\..*)?|\.git.*|go\.mod|go\.sum|.*\.db.*|.*\.go|Dockerfile|docker-compose\.yml)$">
+    Require all denied
+</FilesMatch>
