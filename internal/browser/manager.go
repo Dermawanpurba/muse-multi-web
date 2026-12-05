@@ -51,7 +51,9 @@ type Manager struct {
 	activeSinceMs  int64
 	lastActivityAt time.Time
 	lastError      string
+	viewportMode   string
 
+	promptMu       sync.Mutex
 	syncMu         sync.Mutex
 	headlessSyncOn bool
 	syncNotifyMu   sync.Mutex
@@ -77,6 +79,7 @@ func NewManager(store *db.Store, dataDir string) *Manager {
 		chromiumBin:   chromiumBin,
 		novncDir:      novncDir,
 		xvfbAvailable: xvfbBin != "",
+		viewportMode:  "desktop",
 		syncWaiters:   make(map[string]chan string),
 	}
 	m.vncAvailable = m.hasVNCStack()
@@ -103,6 +106,7 @@ func (m *Manager) Capabilities() models.BrowserStatus {
 	activeLabel := m.activeLabel
 	activeSince := m.activeSinceMs
 	isSyncing := m.headlessSyncOn
+	vpMode := m.viewportMode
 	m.mu.Unlock()
 
 	return models.BrowserStatus{
@@ -113,6 +117,7 @@ func (m *Manager) Capabilities() models.BrowserStatus {
 		ActiveSinceEpochMs: activeSince,
 		HeadlessSyncing:    isSyncing,
 		TotalProfileBytes:  m.TotalProfilesBytes(),
+		ViewportMode:       vpMode,
 	}
 }
 
@@ -125,6 +130,7 @@ func (m *Manager) DebugStatus(ctx context.Context) models.WorkspaceDebugStatus {
 	cdpUp := m.cdpClient != nil
 	lastErr := m.lastError
 	activeID := m.activeAccount
+	vpMode := m.viewportMode
 	m.mu.Unlock()
 
 	out := models.WorkspaceDebugStatus{
@@ -134,6 +140,7 @@ func (m *Manager) DebugStatus(ctx context.Context) models.WorkspaceDebugStatus {
 		VNCPortOpen:     isLocalPortOpen(interactiveVNCPort),
 		ChromiumRunning: browserUp,
 		CDPConnected:    cdpUp,
+		ViewportMode:    vpMode,
 		LastError:       lastErr,
 	}
 
@@ -233,8 +240,28 @@ func (m *Manager) IsWarm(accountID string) bool {
 	return m.activeAccount == accountID && m.browserCmd != nil
 }
 
+// SetViewportMode switches between "desktop" and "iphone13" (390x844 mobile emulation) in active Chromium.
+func (m *Manager) SetViewportMode(ctx context.Context, mode string) error {
+	normalized := "desktop"
+	if strings.EqualFold(strings.TrimSpace(mode), "iphone13") {
+		normalized = "iphone13"
+	}
+	m.mu.Lock()
+	m.viewportMode = normalized
+	cdp := m.cdpClient
+	if m.activeAccount != "" {
+		m.lastActivityAt = time.Now()
+	}
+	m.mu.Unlock()
+
+	if cdp != nil {
+		return cdp.SetMobileViewport(ctx, normalized == "iphone13")
+	}
+	return nil
+}
+
 // OpenWorkspace starts or switches the single interactive Chromium instance to the given account profile.
-func (m *Manager) OpenWorkspace(ctx context.Context, account models.AccountRecord) error {
+func (m *Manager) OpenWorkspace(ctx context.Context, account models.AccountRecord, viewportMode ...string) error {
 	if !m.hasVNCStack() {
 		return errors.New("remote browser Chromium + noVNC tidak tersedia di host lokal ini")
 	}
@@ -247,9 +274,21 @@ func (m *Manager) OpenWorkspace(ctx context.Context, account models.AccountRecor
 	}
 
 	m.mu.Lock()
+	if len(viewportMode) > 0 && strings.TrimSpace(viewportMode[0]) != "" {
+		if strings.EqualFold(strings.TrimSpace(viewportMode[0]), "iphone13") {
+			m.viewportMode = "iphone13"
+		} else {
+			m.viewportMode = "desktop"
+		}
+	}
 	if m.activeAccount == account.ID && m.browserCmd != nil && m.browserCmd.Process != nil && isLocalPortOpen(interactiveVNCPort) {
 		m.lastActivityAt = time.Now()
+		cdp := m.cdpClient
+		vp := m.viewportMode
 		m.mu.Unlock()
+		if cdp != nil {
+			_ = cdp.SetMobileViewport(ctx, vp == "iphone13")
+		}
 		return nil
 	}
 	m.lastError = ""
@@ -507,7 +546,12 @@ func (m *Manager) attachInteractiveCDP(accountID string) {
 		return
 	}
 	m.cdpClient = client
+	vp := m.viewportMode
 	m.mu.Unlock()
+
+	if vp == "iphone13" {
+		_ = client.SetMobileViewport(context.Background(), true)
+	}
 }
 
 func (m *Manager) watchProcessExit(cmd *exec.Cmd, accountID string) {

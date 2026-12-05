@@ -48,6 +48,38 @@ body {
   color: var(--ink);
   font-family: 'Fira Sans', system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* iPhone 13 & iOS Safari Safe-Area + Dynamic Viewport Support */
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.h-dvh-workspace {
+  height: calc(100dvh - 4.75rem - env(safe-area-inset-bottom));
+}
+@media (min-width: 1024px) {
+  .h-dvh-workspace {
+    height: 100vh;
+  }
+}
+@media (max-width: 767px) {
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 .font-mono-num {

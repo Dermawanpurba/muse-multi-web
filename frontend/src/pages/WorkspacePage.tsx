@@ -3,6 +3,7 @@ import {
   Activity,
   ExternalLink,
   Home,
+  Laptop,
   MessageSquare,
   Monitor,
   Moon,
@@ -10,6 +11,7 @@ import {
   Search,
   Settings,
   ShieldAlert,
+  Smartphone,
   Zap,
 } from 'lucide-react'
 import { api } from '../api'
@@ -45,6 +47,9 @@ export function WorkspacePage({
   const [reloadNonce, setReloadNonce] = useState(0)
   const [showDiag, setShowDiag] = useState(false)
   const [debugInfo, setDebugInfo] = useState<WorkspaceDebugStatus | null>(null)
+  const [viewportMode, setViewportMode] = useState<'desktop' | 'iphone13'>(() =>
+    typeof window !== 'undefined' && window.innerWidth <= 500 ? 'iphone13' : 'desktop'
+  )
 
   const currentAccount =
     accounts.find((a) => a.id === selectedAccountId) ||
@@ -56,11 +61,9 @@ export function WorkspacePage({
     try {
       const dbg = await api.workspaceDebug()
       setDebugInfo(dbg)
-      if (dbg.last_error) {
-        setStatusError(dbg.last_error)
-      }
+      if (dbg.last_error) setStatusError(dbg.last_error)
     } catch {
-      // ignore background debug errors
+      // ignore
     }
   }
 
@@ -72,7 +75,7 @@ export function WorkspacePage({
     setSleeping(false)
 
     api
-      .startWorkspace(currentAccount.id)
+      .startWorkspace(currentAccount.id, viewportMode)
       .then((res) => {
         if (cancelled) return
         setVncUrl(res.vnc_url)
@@ -93,6 +96,13 @@ export function WorkspacePage({
       cancelled = true
     }
   }, [currentAccount?.id, reloadNonce])
+
+  const handleToggleViewport = async () => {
+    const next: 'desktop' | 'iphone13' = viewportMode === 'iphone13' ? 'desktop' : 'iphone13'
+    setViewportMode(next)
+    await api.setWorkspaceViewport(next).catch(() => {})
+    window.setTimeout(refreshDebug, 800)
+  }
 
   const handleSleepBrowser = async () => {
     await api.stopWorkspace().catch(() => {})
@@ -115,7 +125,7 @@ export function WorkspacePage({
 
   if (!currentAccount) {
     return (
-      <div className="min-h-[80vh] flex items-center justify-center p-6" style={{ backgroundColor: 'var(--obsidian-bg)' }}>
+      <div className="h-dvh-workspace flex items-center justify-center p-6" style={{ backgroundColor: 'var(--obsidian-bg)' }}>
         <div className="card-elevated-dark rounded-3xl p-8 max-w-md text-center space-y-4">
           <h1 className="text-xl font-extrabold text-white">Workspace Belum Siap</h1>
           <p className="text-sm" style={{ color: 'var(--ws-text-secondary)' }}>
@@ -137,19 +147,19 @@ export function WorkspacePage({
   const frameSrc = vncUrl ? `${vncUrl}&_n=${reloadNonce}` : ''
 
   return (
-    <div className="h-[calc(100vh-4rem)] lg:h-screen flex flex-col" style={{ backgroundColor: 'var(--obsidian-bg)', color: 'var(--ws-text-primary)' }}>
-      {/* Obsidian Workspace Top Control Bar + Quick-Bar */}
+    <div className="h-dvh-workspace flex flex-col pt-safe" style={{ backgroundColor: 'var(--obsidian-bg)', color: 'var(--ws-text-primary)' }}>
+      {/* Obsidian Workspace Top Control Bar (horizontally scrollable on iPhone 13) */}
       <header
-        className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2.5"
+        className="px-3 sm:px-4 py-2 border-b flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
         style={{ backgroundColor: 'var(--surface-elevated)', borderColor: 'var(--ws-border)' }}
       >
-        <div className="flex items-center gap-2.5 flex-wrap">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
           <label htmlFor="ws-account-select" className="sr-only">Pilih Akun Muse</label>
           <select
             id="ws-account-select"
             value={currentAccount.id}
             onChange={(e) => onSelectAccount(e.target.value)}
-            className="rounded-xl px-3 py-2 text-xs font-bold border cursor-pointer min-h-[38px]"
+            className="rounded-xl px-2.5 py-1.5 text-xs font-bold border cursor-pointer min-h-[38px] shrink-0"
             style={{
               backgroundColor: '#0c110e',
               borderColor: 'var(--ws-border)',
@@ -158,43 +168,54 @@ export function WorkspacePage({
           >
             {accounts.map((acc) => (
               <option key={acc.id} value={acc.id}>
-                {acc.label} {acc.session_expired ? '(Expired 401)' : `(Sisa ${acc.remaining_weekly_percent}%)`}
+                {acc.label} {acc.session_expired ? '(Expired)' : `(${acc.remaining_weekly_percent}%)`}
               </option>
             ))}
           </select>
 
           <span
-            className="px-2.5 py-1 rounded-full text-xs font-mono-num font-bold"
+            className="px-2.5 py-1 rounded-full text-xs font-mono-num font-bold shrink-0"
             style={
               currentAccount.session_expired
                 ? { backgroundColor: '#2A161A', color: '#F4768B' }
                 : { backgroundColor: '#132B1E', color: 'var(--mint-primary)' }
             }
           >
-            {currentAccount.session_expired
-              ? 'Sesi Expired'
-              : `Sisa Weekly: ${currentAccount.remaining_weekly_percent}%`}
+            {currentAccount.session_expired ? 'Expired' : `Sisa ${currentAccount.remaining_weekly_percent}%`}
           </span>
 
           {bestAccountId && bestAccountId !== currentAccount.id && (
             <button
               type="button"
               onClick={() => onSelectAccount(bestAccountId)}
-              className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer min-h-[36px]"
+              className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer min-h-[36px] shrink-0"
               style={{ backgroundColor: 'var(--mint-primary)', color: 'var(--ink-on-mint)' }}
             >
               <Zap className="w-3.5 h-3.5" />
-              Switch Terbaik
+              Terbaik
             </button>
           )}
         </div>
 
-        {/* Quick-Bar Actions */}
-        <div className="flex items-center gap-1.5 flex-wrap">
+        {/* Quick-Bar Actions + iPhone 13 Mode Toggle */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 sm:pb-0">
+          <button
+            type="button"
+            onClick={handleToggleViewport}
+            className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 border cursor-pointer min-h-[36px] shrink-0"
+            style={
+              viewportMode === 'iphone13'
+                ? { backgroundColor: '#132B1E', borderColor: '#244A35', color: 'var(--mint-primary)' }
+                : { backgroundColor: '#1a221d', borderColor: 'var(--ws-border)', color: 'var(--ws-text-primary)' }
+            }
+          >
+            {viewportMode === 'iphone13' ? <Smartphone className="w-3.5 h-3.5" /> : <Laptop className="w-3.5 h-3.5" />}
+            {viewportMode === 'iphone13' ? 'iPhone 13' : 'Desktop'}
+          </button>
           <button
             type="button"
             onClick={() => handleQuickAction('chats')}
-            className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 border cursor-pointer min-h-[36px]"
+            className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 border cursor-pointer min-h-[36px] shrink-0"
             style={{ backgroundColor: '#1a221d', borderColor: 'var(--ws-border)', color: 'var(--ws-text-primary)' }}
           >
             <MessageSquare className="w-3.5 h-3.5" />
@@ -203,7 +224,7 @@ export function WorkspacePage({
           <button
             type="button"
             onClick={() => handleQuickAction('search')}
-            className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 border cursor-pointer min-h-[36px]"
+            className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 border cursor-pointer min-h-[36px] shrink-0"
             style={{ backgroundColor: '#1a221d', borderColor: 'var(--ws-border)', color: 'var(--ws-text-primary)' }}
           >
             <Search className="w-3.5 h-3.5" />
@@ -212,7 +233,7 @@ export function WorkspacePage({
           <button
             type="button"
             onClick={() => handleQuickAction('settings')}
-            className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 border cursor-pointer min-h-[36px]"
+            className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 border cursor-pointer min-h-[36px] shrink-0"
             style={{ backgroundColor: '#1a221d', borderColor: 'var(--ws-border)', color: 'var(--ws-text-primary)' }}
           >
             <Settings className="w-3.5 h-3.5" />
@@ -222,21 +243,20 @@ export function WorkspacePage({
             type="button"
             disabled={syncing}
             onClick={() => handleQuickAction('sync')}
-            className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border cursor-pointer min-h-[36px] disabled:opacity-50"
+            className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 border cursor-pointer min-h-[36px] disabled:opacity-50 shrink-0"
             style={{ backgroundColor: '#132B1E', borderColor: '#244A35', color: 'var(--mint-primary)' }}
           >
             <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-            Sync Kuota
+            Sync
           </button>
           <button
             type="button"
             onClick={handleSleepBrowser}
-            title="Hentikan Chromium sementara untuk menghemat RAM VPS"
-            className="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border cursor-pointer min-h-[36px]"
+            className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 border cursor-pointer min-h-[36px] shrink-0"
             style={{ backgroundColor: '#1a221d', borderColor: 'var(--ws-border)', color: '#F6B531' }}
           >
             <Moon className="w-3.5 h-3.5" />
-            Tidurkan
+            Tidur
           </button>
           <button
             type="button"
@@ -245,7 +265,8 @@ export function WorkspacePage({
               setShowDiag(next)
               if (next) refreshDebug()
             }}
-            className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 border cursor-pointer min-h-[36px]"
+            aria-label="Diagnostik"
+            className="w-9 h-9 rounded-xl flex items-center justify-center border cursor-pointer shrink-0"
             style={{
               backgroundColor: showDiag ? '#1f2d25' : '#1a221d',
               borderColor: 'var(--ws-border)',
@@ -253,14 +274,12 @@ export function WorkspacePage({
             }}
           >
             <Activity className="w-3.5 h-3.5" />
-            Diagnostik
           </button>
           <button
             type="button"
             onClick={() => setReloadNonce((n) => n + 1)}
             aria-label="Muat ulang workspace"
-            title="Muat Ulang Tampilan"
-            className="w-9 h-9 rounded-xl flex items-center justify-center border cursor-pointer"
+            className="w-9 h-9 rounded-xl flex items-center justify-center border cursor-pointer shrink-0"
             style={{ backgroundColor: '#1a221d', borderColor: 'var(--ws-border)', color: 'var(--ws-text-secondary)' }}
           >
             <RefreshCw className="w-3.5 h-3.5" />
@@ -271,21 +290,16 @@ export function WorkspacePage({
       {/* Live Diagnostics Strip */}
       {showDiag && (
         <div
-          className="px-4 py-2.5 text-xs border-b flex flex-wrap items-center justify-between gap-2"
+          className="px-4 py-2 text-xs border-b flex flex-wrap items-center justify-between gap-2"
           style={{ backgroundColor: '#0e1411', borderColor: 'var(--ws-border)', color: 'var(--ws-text-secondary)' }}
         >
           <div className="flex flex-wrap items-center gap-3 font-mono-num">
             <span>Xvfb: <strong className="text-white">{debugInfo?.xvfb_running ? 'ON' : 'OFF'}</strong></span>
-            <span>x11vnc: <strong className="text-white">{debugInfo?.vnc_running ? 'ON' : 'OFF'}</strong></span>
             <span>Port 5900: <strong className={debugInfo?.vnc_port_open ? 'text-[#7BF1A8]' : 'text-[#F4768B]'}>{debugInfo?.vnc_port_open ? 'OPEN' : 'CLOSED'}</strong></span>
             <span>Chromium: <strong className="text-white">{debugInfo?.chromium_running ? 'ON' : 'OFF'}</strong></span>
             <span>CDP: <strong className="text-white">{debugInfo?.cdp_connected ? 'ON' : 'OFF'}</strong></span>
-            {debugInfo?.current_url && (
-              <span className="truncate max-w-xs">URL: <strong className="text-white">{debugInfo.current_url}</strong></span>
-            )}
-            {debugInfo?.last_error && (
-              <span className="text-[#F4768B]">Error: {debugInfo.last_error}</span>
-            )}
+            <span>Mode: <strong className="text-white">{debugInfo?.viewport_mode || viewportMode}</strong></span>
+            {debugInfo?.last_error && <span className="text-[#F4768B]">Err: {debugInfo.last_error}</span>}
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -304,20 +318,20 @@ export function WorkspacePage({
               style={{ backgroundColor: '#1f2923', color: '#fff' }}
             >
               <RefreshCw className="w-3 h-3" />
-              Reload Page
+              Reload
             </button>
           </div>
         </div>
       )}
 
       {/* Main Live Chromium noVNC Viewport */}
-      <div className="flex-1 relative bg-[#060A07] flex items-center justify-center">
+      <div className="flex-1 relative bg-[#060A07] flex items-center justify-center min-h-0">
         {sleeping ? (
           <div className="card-elevated-dark rounded-3xl p-8 max-w-md text-center space-y-4 m-4">
             <Moon className="w-10 h-10 mx-auto" style={{ color: '#F6B531' }} />
             <h2 className="text-lg font-extrabold text-white">Browser Sedang Tidur (Hemat RAM)</h2>
             <p className="text-sm" style={{ color: 'var(--ws-text-secondary)' }}>
-              Sesi login profil <strong>{currentAccount.label}</strong> tetap tersimpan aman di disk. Klik tombol di bawah untuk menyalakannya kembali.
+              Sesi login profil <strong>{currentAccount.label}</strong> tetap tersimpan aman di disk.
             </p>
             <button
               type="button"
@@ -332,18 +346,18 @@ export function WorkspacePage({
           <div className="text-center space-y-3 p-6">
             <Monitor className="w-10 h-10 mx-auto animate-pulse" style={{ color: 'var(--mint-primary)' }} />
             <div className="text-base font-bold text-white">
-              Menyiapkan Chromium terisolasi untuk {currentAccount.label}...
+              Menyiapkan Chromium ({viewportMode === 'iphone13' ? 'Mode iPhone 13' : 'Desktop'})...
             </div>
             <p className="text-xs" style={{ color: 'var(--ws-text-secondary)' }}>
-              Profil disimpan terpisah dan kuota mingguan otomatis disinkronkan setelah halaman Muse terbuka.
+              Profil {currentAccount.label} terisolasi penuh dan kuota otomatis disinkronkan.
             </p>
           </div>
         ) : statusError || !browserStatus?.vnc_available ? (
           <div className="card-elevated-dark rounded-3xl p-8 max-w-lg text-center space-y-4 m-4">
             <ShieldAlert className="w-10 h-10 mx-auto" style={{ color: '#F4768B' }} />
-            <h2 className="text-lg font-extrabold text-white">Remote Chromium Bermasalah / Tidak Tersedia</h2>
+            <h2 className="text-lg font-extrabold text-white">Remote Chromium Belum Tersedia di Host Ini</h2>
             <p className="text-sm leading-relaxed" style={{ color: 'var(--ws-text-secondary)' }}>
-              {statusError || 'Mesin ini tidak menjalankan Xvfb + Chromium + noVNC (mode ini aktif otomatis di dalam container Docker Coolify).'}
+              {statusError || 'Gunakan tab Chat & Agent untuk prompting langsung atau jalankan di container Docker Coolify.'}
             </p>
             <div className="flex flex-wrap justify-center gap-2.5">
               <button
@@ -361,7 +375,7 @@ export function WorkspacePage({
                 className="px-4 py-2.5 rounded-xl font-bold text-xs inline-flex items-center gap-1.5 border"
                 style={{ backgroundColor: '#1a221d', borderColor: 'var(--ws-border)', color: '#fff' }}
               >
-                Buka muse.ai di Tab Baru
+                Buka muse.ai
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
             </div>

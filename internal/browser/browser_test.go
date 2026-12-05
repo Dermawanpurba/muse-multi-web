@@ -2,6 +2,7 @@ package browser
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,5 +82,12 @@ func TestParseBridgeMessagesAndObserverSanity(t *testing.T) {
 	var sp SessionEventPayload
 	if err := json.Unmarshal(evSess.Payload, &sp); err != nil || sp.VMState != "running" {
 		t.Fatalf("unexpected session payload: %+v err=%v", sp, err)
+	}
+
+	if !IsFailoverWorthy(ErrSessionExpired) || !IsFailoverWorthy(errors.New("HTTP 429 quota exceeded")) {
+		t.Fatal("expected session expired and quota errors to trigger failover")
+	}
+	if IsFailoverWorthy(errors.New("invalid local prompt syntax")) {
+		t.Fatal("unexpected failover flag for non-failover error")
 	}
 }

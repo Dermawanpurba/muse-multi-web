@@ -132,6 +132,58 @@ func (s *Store) migrate() error {
 		value TEXT NOT NULL,
 		updated_at INTEGER NOT NULL
 	);
+
+	CREATE TABLE IF NOT EXISTS router_api_keys (
+		id TEXT PRIMARY KEY,
+		name TEXT NOT NULL,
+		key_prefix TEXT NOT NULL,
+		key_hash TEXT NOT NULL UNIQUE,
+		active INTEGER NOT NULL DEFAULT 1,
+		request_count INTEGER NOT NULL DEFAULT 0,
+		last_used_at INTEGER NOT NULL DEFAULT 0,
+		created_at INTEGER NOT NULL
+	);
+
+	CREATE TABLE IF NOT EXISTS router_logs (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		api_key_name TEXT NOT NULL,
+		model TEXT NOT NULL,
+		protocol TEXT NOT NULL,
+		account_id TEXT NOT NULL DEFAULT '',
+		account_label TEXT NOT NULL DEFAULT '',
+		status TEXT NOT NULL,
+		failover_count INTEGER NOT NULL DEFAULT 0,
+		prompt_chars INTEGER NOT NULL DEFAULT 0,
+		response_chars INTEGER NOT NULL DEFAULT 0,
+		latency_ms INTEGER NOT NULL DEFAULT 0,
+		error_msg TEXT NOT NULL DEFAULT '',
+		created_at INTEGER NOT NULL
+	);
+	CREATE INDEX IF NOT EXISTS idx_router_logs_created ON router_logs(created_at DESC);
+
+	CREATE TABLE IF NOT EXISTS chat_threads (
+		id TEXT PRIMARY KEY,
+		title TEXT NOT NULL,
+		mode TEXT NOT NULL DEFAULT 'chat',
+		model TEXT NOT NULL DEFAULT 'muse-auto',
+		created_at INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL
+	);
+
+	CREATE TABLE IF NOT EXISTS chat_messages (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		thread_id TEXT NOT NULL REFERENCES chat_threads(id) ON DELETE CASCADE,
+		role TEXT NOT NULL,
+		content TEXT NOT NULL,
+		account_id TEXT NOT NULL DEFAULT '',
+		account_label TEXT NOT NULL DEFAULT '',
+		model TEXT NOT NULL DEFAULT '',
+		failover_count INTEGER NOT NULL DEFAULT 0,
+		latency_ms INTEGER NOT NULL DEFAULT 0,
+		agent_steps_json TEXT NOT NULL DEFAULT '[]',
+		created_at INTEGER NOT NULL
+	);
+	CREATE INDEX IF NOT EXISTS idx_chat_messages_thread ON chat_messages(thread_id, id ASC);
 	`
 	if _, err := s.db.Exec(ddl); err != nil {
 		return fmt.Errorf("migrate schema: %w", err)
@@ -489,4 +541,330 @@ func nonNilStrings(in []string) []string {
 		return []string{}
 	}
 	return in
+}
+
+// GetRouterConfig returns 9Router routing and failover settings with safe defaults.
+func (s *Store) GetRouterConfig(ctx context.Context) (models.RouterConfig, error) {
+	cfg := models.RouterConfig{
+		Strategy:             "smart_quota",
+		AutoFailover:         true,
+		MaxFailoverAttempts:  3,
+		PromptTimeoutSeconds: 90,
+	}
+	if v, err := s.GetSetting(ctx, "router_strategy"); err == nil && v != "" {
+		switch v {
+		case "smart_quota", "round_robin", "fill_first":
+			cfg.Strategy = v
+		}
+	}
+	if v, err := s.GetSetting(ctx, "router_auto_failover"); err == nil && v != "" {
+		cfg.AutoFailover = strings.EqualFold(v, "true") || v == "1"
+	}
+	if v, err := s.GetSetting(ctx, "router_max_failover"); err == nil && v != "" {
+		if n, convErr := strconv.Atoi(v); convErr == nil && n >= 1 && n <= 10 {
+			cfg.MaxFailoverAttempts = n
+		}
+	}
+	if v, err := s.GetSetting(ctx, "router_prompt_timeout"); err == nil && v != "" {
+		if n, convErr := strconv.Atoi(v); convErr == nil && n >= 20 && n <= 300 {
+			cfg.PromptTimeoutSeconds = n
+		}
+	}
+	return cfg, nil
+}
+
+// SaveRouterConfig persists 9Router routing and failover settings.
+func (s *Store) SaveRouterConfig(ctx context.Context, cfg models.RouterConfig) error {
+	switch cfg.Strategy {
+	case "smart_quota", "round_robin", "fill_first":
+	default:
+		cfg.Strategy = "smart_quota"
+	}
+	if cfg.MaxFailoverAttempts < 1 {
+		cfg.MaxFailoverAttempts = 1
+	}
+	if cfg.MaxFailoverAttempts > 10 {
+		cfg.MaxFailoverAttempts = 10
+	}
+	if cfg.PromptTimeoutSeconds < 20 {
+		cfg.PromptTimeoutSeconds = 20
+	}
+	if cfg.PromptTimeoutSeconds > 300 {
+		cfg.PromptTimeoutSeconds = 300
+	}
+	if err := s.SetSetting(ctx, "router_strategy", cfg.Strategy); err != nil {
+		return err
+	}
+	af := "false"
+	if cfg.AutoFailover {
+		af = "true"
+	}
+	if err := s.SetSetting(ctx, "router_auto_failover", af); err != nil {
+		return err
+	}
+	if err := s.SetSetting(ctx, "router_max_failover", strconv.Itoa(cfg.MaxFailoverAttempts)); err != nil {
+		return err
+	}
+	return s.SetSetting(ctx, "router_prompt_timeout", strconv.Itoa(cfg.PromptTimeoutSeconds))
+}
+
+// CreateRouterAPIKey inserts a hashed API key record.
+func (s *Store) CreateRouterAPIKey(ctx context.Context, key models.RouterAPIKey, keyHash string) error {
+	activeInt := 0
+	if key.Active {
+		activeInt = 1
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO router_api_keys (id, name, key_prefix, key_hash, active, request_count, last_used_at, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`, key.ID, key.Name, key.KeyPrefix, keyHash, activeInt, key.RequestCount, key.LastUsedAt, key.CreatedAt)
+	return err
+}
+
+// ListRouterAPIKeys returns all API keys without their hashes.
+func (s *Store) ListRouterAPIKeys(ctx context.Context) ([]models.RouterAPIKey, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, name, key_prefix, active, request_count, last_used_at, created_at
+		FROM router_api_keys
+		ORDER BY created_at DESC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]models.RouterAPIKey, 0)
+	for rows.Next() {
+		var k models.RouterAPIKey
+		var activeInt int
+		if err := rows.Scan(&k.ID, &k.Name, &k.KeyPrefix, &activeInt, &k.RequestCount, &k.LastUsedAt, &k.CreatedAt); err != nil {
+			return nil, err
+		}
+		k.Active = activeInt == 1
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}
+
+// FindRouterAPIKeyByHash looks up an active API key by its SHA-256 hex digest.
+func (s *Store) FindRouterAPIKeyByHash(ctx context.Context, keyHash string) (*models.RouterAPIKey, string, error) {
+	var k models.RouterAPIKey
+	var storedHash string
+	var activeInt int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id, name, key_prefix, key_hash, active, request_count, last_used_at, created_at
+		FROM router_api_keys
+		WHERE key_hash = ? AND active = 1
+	`, keyHash).Scan(&k.ID, &k.Name, &k.KeyPrefix, &storedHash, &activeInt, &k.RequestCount, &k.LastUsedAt, &k.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	k.Active = activeInt == 1
+	return &k, storedHash, nil
+}
+
+// IncrementAPIKeyUsage updates request_count and last_used_at for a RouterAPIKey.
+func (s *Store) IncrementAPIKeyUsage(ctx context.Context, id string) {
+	_, _ = s.db.ExecContext(ctx, `
+		UPDATE router_api_keys
+		SET request_count = request_count + 1, last_used_at = ?
+		WHERE id = ?
+	`, time.Now().UnixMilli(), id)
+}
+
+// DeleteRouterAPIKey deletes an API key by ID.
+func (s *Store) DeleteRouterAPIKey(ctx context.Context, id string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM router_api_keys WHERE id = ?`, id)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// AddRouterLog appends a router request log and retains the newest 300 entries.
+func (s *Store) AddRouterLog(ctx context.Context, entry models.RouterLog) error {
+	if entry.CreatedAt == 0 {
+		entry.CreatedAt = time.Now().UnixMilli()
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO router_logs (
+			api_key_name, model, protocol, account_id, account_label,
+			status, failover_count, prompt_chars, response_chars, latency_ms, error_msg, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		entry.APIKeyName, entry.Model, entry.Protocol, entry.AccountID, entry.AccountLabel,
+		entry.Status, entry.FailoverCount, entry.PromptChars, entry.ResponseChars, entry.LatencyMs, entry.ErrorMsg, entry.CreatedAt,
+	)
+	if err != nil {
+		return err
+	}
+	_, _ = s.db.ExecContext(ctx, `
+		DELETE FROM router_logs WHERE id NOT IN (SELECT id FROM router_logs ORDER BY id DESC LIMIT 300)
+	`)
+	return nil
+}
+
+// ListRouterLogs returns up to limit recent router request logs.
+func (s *Store) ListRouterLogs(ctx context.Context, limit int) ([]models.RouterLog, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, api_key_name, model, protocol, account_id, account_label,
+		       status, failover_count, prompt_chars, response_chars, latency_ms, error_msg, created_at
+		FROM router_logs
+		ORDER BY id DESC
+		LIMIT ?
+	`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	logs := make([]models.RouterLog, 0)
+	for rows.Next() {
+		var l models.RouterLog
+		if err := rows.Scan(
+			&l.ID, &l.APIKeyName, &l.Model, &l.Protocol, &l.AccountID, &l.AccountLabel,
+			&l.Status, &l.FailoverCount, &l.PromptChars, &l.ResponseChars, &l.LatencyMs, &l.ErrorMsg, &l.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		logs = append(logs, l)
+	}
+	return logs, rows.Err()
+}
+
+// CreateChatThread creates a new conversation thread.
+func (s *Store) CreateChatThread(ctx context.Context, t models.ChatThread) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO chat_threads (id, title, mode, model, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, t.ID, t.Title, t.Mode, t.Model, t.CreatedAt, t.UpdatedAt)
+	return err
+}
+
+// ListChatThreads returns threads ordered by most recently updated.
+func (s *Store) ListChatThreads(ctx context.Context) ([]models.ChatThread, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, title, mode, model, created_at, updated_at
+		FROM chat_threads
+		ORDER BY updated_at DESC
+		LIMIT 50
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]models.ChatThread, 0)
+	for rows.Next() {
+		var t models.ChatThread
+		if err := rows.Scan(&t.ID, &t.Title, &t.Mode, &t.Model, &t.CreatedAt, &t.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// GetChatThread returns one thread by ID.
+func (s *Store) GetChatThread(ctx context.Context, id string) (*models.ChatThread, error) {
+	var t models.ChatThread
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id, title, mode, model, created_at, updated_at
+		FROM chat_threads
+		WHERE id = ?
+	`, id).Scan(&t.ID, &t.Title, &t.Mode, &t.Model, &t.CreatedAt, &t.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+// UpdateChatThreadMeta updates title, mode, model, and updated_at.
+func (s *Store) UpdateChatThreadMeta(ctx context.Context, id, title, mode, model string) error {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE chat_threads SET title = ?, mode = ?, model = ?, updated_at = ? WHERE id = ?
+	`, title, mode, model, time.Now().UnixMilli(), id)
+	return err
+}
+
+// DeleteChatThread removes a thread and cascades its messages.
+func (s *Store) DeleteChatThread(ctx context.Context, id string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM chat_threads WHERE id = ?`, id)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// AddChatMessage inserts a message and bumps thread.updated_at.
+func (s *Store) AddChatMessage(ctx context.Context, msg *models.ChatMessage) error {
+	if msg.CreatedAt == 0 {
+		msg.CreatedAt = time.Now().UnixMilli()
+	}
+	stepsJSON := "[]"
+	if len(msg.AgentSteps) > 0 {
+		if b, err := json.Marshal(msg.AgentSteps); err == nil {
+			stepsJSON = string(b)
+		}
+	}
+	res, err := s.db.ExecContext(ctx, `
+		INSERT INTO chat_messages (
+			thread_id, role, content, account_id, account_label, model,
+			failover_count, latency_ms, agent_steps_json, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`,
+		msg.ThreadID, msg.Role, msg.Content, msg.AccountID, msg.AccountLabel, msg.Model,
+		msg.FailoverCount, msg.LatencyMs, stepsJSON, msg.CreatedAt,
+	)
+	if err != nil {
+		return err
+	}
+	if id, idErr := res.LastInsertId(); idErr == nil {
+		msg.ID = id
+	}
+	_, _ = s.db.ExecContext(ctx, `UPDATE chat_threads SET updated_at = ? WHERE id = ?`, msg.CreatedAt, msg.ThreadID)
+	return nil
+}
+
+// ListChatMessages returns chronological messages for a thread.
+func (s *Store) ListChatMessages(ctx context.Context, threadID string) ([]models.ChatMessage, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, thread_id, role, content, account_id, account_label, model,
+		       failover_count, latency_ms, agent_steps_json, created_at
+		FROM chat_messages
+		WHERE thread_id = ?
+		ORDER BY id ASC
+	`, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]models.ChatMessage, 0)
+	for rows.Next() {
+		var m models.ChatMessage
+		var stepsJSON string
+		if err := rows.Scan(
+			&m.ID, &m.ThreadID, &m.Role, &m.Content, &m.AccountID, &m.AccountLabel, &m.Model,
+			&m.FailoverCount, &m.LatencyMs, &stepsJSON, &m.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		if stepsJSON != "" && stepsJSON != "[]" {
+			_ = json.Unmarshal([]byte(stepsJSON), &m.AgentSteps)
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
 }

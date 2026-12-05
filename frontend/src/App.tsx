@@ -3,8 +3,10 @@ import { api } from './api'
 import { AccountModal } from './components/AccountModal'
 import { Layout, type NavTab } from './components/Layout'
 import { AccountsPage } from './pages/AccountsPage'
+import { ChatAgentPage } from './pages/ChatAgentPage'
 import { LoginPage } from './pages/LoginPage'
 import { MonitorPage } from './pages/MonitorPage'
+import { RouterPage } from './pages/RouterPage'
 import { SessionsPage } from './pages/SessionsPage'
 import { WorkspacePage } from './pages/WorkspacePage'
 import type { AccentId, AccountDTO, AppSettings, BrowserStatus, CombinedPoolSummary, TelemetrySnapshot } from './types'
@@ -264,6 +266,10 @@ export function App() {
           onDeleteAccount={(acc) => setDeleteTarget(acc)}
         />
       )}
+
+      {activeTab === 'chat' && <ChatAgentPage accounts={accounts} />}
+
+      {activeTab === 'router' && <RouterPage accounts={accounts} />}
 
       {activeTab === 'workspace' && (
         <WorkspacePage

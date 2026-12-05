@@ -93,6 +93,7 @@ export interface BrowserStatus {
   active_since_epoch_ms: number
   headless_syncing: boolean
   total_profile_bytes: number
+  viewport_mode: 'desktop' | 'iphone13'
 }
 
 export interface WorkspaceDebugStatus {
@@ -102,9 +103,77 @@ export interface WorkspaceDebugStatus {
   vnc_port_open: boolean
   chromium_running: boolean
   cdp_connected: boolean
+  viewport_mode: 'desktop' | 'iphone13'
   current_url: string
   page_title: string
   last_error: string
+}
+
+export type RouterStrategy = 'smart_quota' | 'round_robin' | 'fill_first'
+
+export interface RouterConfig {
+  strategy: RouterStrategy
+  auto_failover: boolean
+  max_failover_attempts: number
+  prompt_timeout_seconds: number
+}
+
+export interface RouterAPIKey {
+  id: string
+  name: string
+  key_prefix: string
+  active: boolean
+  request_count: number
+  last_used_at: number
+  created_at: number
+}
+
+export interface RouterLog {
+  id: number
+  api_key_name: string
+  model: string
+  protocol: string
+  account_id: string
+  account_label: string
+  status: string
+  failover_count: number
+  prompt_chars: number
+  response_chars: number
+  latency_ms: number
+  error_msg: string
+  created_at: number
+}
+
+export interface ChatThread {
+  id: string
+  title: string
+  mode: 'chat' | 'agent'
+  model: string
+  created_at: number
+  updated_at: number
+}
+
+export interface AgentStep {
+  step: number
+  title: string
+  status: 'running' | 'done' | 'error'
+  account_label?: string
+  output?: string
+  latency_ms?: number
+}
+
+export interface ChatMessage {
+  id: number
+  thread_id: string
+  role: 'user' | 'assistant' | 'system'
+  content: string
+  account_id?: string
+  account_label?: string
+  model?: string
+  failover_count: number
+  latency_ms: number
+  agent_steps?: AgentStep[]
+  created_at: number
 }
 
 export interface TelemetrySnapshot {

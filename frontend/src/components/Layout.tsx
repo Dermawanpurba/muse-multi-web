@@ -1,7 +1,7 @@
-import { Activity, KeyRound, Layers, LogOut, MonitorSmartphone, Sparkles } from 'lucide-react'
+import { Activity, Bot, KeyRound, Layers, LogOut, MonitorSmartphone, Route, Sparkles } from 'lucide-react'
 import type { ReactNode } from 'react'
 
-export type NavTab = 'accounts' | 'workspace' | 'monitor' | 'sessions'
+export type NavTab = 'accounts' | 'chat' | 'workspace' | 'router' | 'monitor' | 'sessions'
 
 interface LayoutProps {
   activeTab: NavTab
@@ -13,11 +13,21 @@ interface LayoutProps {
   children: ReactNode
 }
 
-const NAV_ITEMS: { id: NavTab; label: string; icon: typeof Layers }[] = [
+const DESKTOP_NAV_ITEMS: { id: NavTab; label: string; icon: typeof Layers }[] = [
   { id: 'accounts', label: 'Akun & Pool', icon: Layers },
+  { id: 'chat', label: 'Chat & Agent', icon: Bot },
   { id: 'workspace', label: 'Workspace', icon: MonitorSmartphone },
+  { id: 'router', label: '9Router API', icon: Route },
   { id: 'monitor', label: 'Monitor & Ops', icon: Activity },
-  { id: 'sessions', label: 'Sesi & Vault', icon: KeyRound },
+  { id: 'sessions', label: 'Sesi & Profil', icon: KeyRound },
+]
+
+const MOBILE_NAV_ITEMS: { id: NavTab; shortLabel: string; icon: typeof Layers; matches: NavTab[] }[] = [
+  { id: 'accounts', shortLabel: 'Akun', icon: Layers, matches: ['accounts'] },
+  { id: 'chat', shortLabel: 'Chat', icon: Bot, matches: ['chat'] },
+  { id: 'workspace', shortLabel: 'Live', icon: MonitorSmartphone, matches: ['workspace'] },
+  { id: 'router', shortLabel: 'Router', icon: Route, matches: ['router'] },
+  { id: 'monitor', shortLabel: 'Ops', icon: Activity, matches: ['monitor', 'sessions'] },
 ]
 
 export function Layout({
@@ -29,10 +39,11 @@ export function Layout({
   children,
 }: LayoutProps) {
   const isWorkspace = activeTab === 'workspace'
+  const isOpsMobileSub = activeTab === 'monitor' || activeTab === 'sessions'
 
   return (
     <div
-      className="min-h-screen flex flex-col lg:flex-row"
+      className="min-h-[100dvh] flex flex-col lg:flex-row"
       style={{
         backgroundColor: isWorkspace ? 'var(--obsidian-bg)' : 'var(--canvas-bg)',
         color: isWorkspace ? 'var(--ws-text-primary)' : 'var(--ink)',
@@ -59,13 +70,13 @@ export function Layout({
           <div className="min-w-0">
             <div className="font-extrabold text-base tracking-tight truncate">Muse Multi</div>
             <div className="text-xs font-medium truncate" style={{ color: isWorkspace ? 'var(--ws-text-secondary)' : 'var(--text-muted)' }}>
-              Coolify Web Hub
+              9Router &amp; Agent Hub
             </div>
           </div>
         </div>
 
         <nav className="flex-1 p-3 space-y-1.5" aria-label="Navigasi utama">
-          {NAV_ITEMS.map((item) => {
+          {DESKTOP_NAV_ITEMS.map((item) => {
             const Icon = item.icon
             const active = activeTab === item.id
             return (
@@ -104,7 +115,7 @@ export function Layout({
         </nav>
 
         <div className="p-4 border-t" style={{ borderColor: isWorkspace ? 'var(--ws-border)' : '#e2e8f0' }}>
-          <div className="flex items-center justify-between gap-2 mb-3">
+          <div className="flex items-center justify-between gap-2 mb-1">
             <div className="min-w-0">
               <div className="text-xs font-bold uppercase tracking-wider" style={{ color: isWorkspace ? 'var(--ws-text-secondary)' : 'var(--text-muted)' }}>
                 Owner
@@ -129,55 +140,80 @@ export function Layout({
         </div>
       </aside>
 
-      {/* Mobile Top Header */}
+      {/* Mobile Top Header (iPhone 13 Safe-Area Aware) */}
       {!isWorkspace && (
         <header
-          className="lg:hidden sticky top-0 z-20 px-4 py-3 border-b flex items-center justify-between"
+          className="lg:hidden sticky top-0 z-20 px-4 py-2.5 pt-safe border-b flex items-center justify-between"
           style={{ backgroundColor: 'var(--surface-white)', borderColor: '#cbd5e1' }}
         >
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ backgroundColor: 'var(--teal)', color: '#fff' }}>
               <Sparkles className="w-4 h-4" />
             </div>
-            <span className="font-extrabold text-base tracking-tight">Muse Multi Web</span>
+            <span className="font-extrabold text-base tracking-tight">Muse Multi</span>
           </div>
-          <button
-            type="button"
-            onClick={onLogout}
-            aria-label="Keluar"
-            className="px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer min-h-[36px]"
-            style={{ backgroundColor: 'var(--surface-sand)', color: 'var(--ink)' }}
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Keluar
-          </button>
+
+          <div className="flex items-center gap-2">
+            {isOpsMobileSub && (
+              <div className="flex rounded-xl p-0.5 border" style={{ backgroundColor: 'var(--surface-sand)', borderColor: '#cbd5e1' }}>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('monitor')}
+                  className="px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer"
+                  style={activeTab === 'monitor' ? { backgroundColor: '#ffffff', color: 'var(--ink)' } : { color: 'var(--text-muted)' }}
+                >
+                  Monitor
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('sessions')}
+                  className="px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer"
+                  style={activeTab === 'sessions' ? { backgroundColor: '#ffffff', color: 'var(--ink)' } : { color: 'var(--text-muted)' }}
+                >
+                  Sesi
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={onLogout}
+              aria-label="Keluar"
+              className="px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer min-h-[36px]"
+              style={{ backgroundColor: 'var(--surface-sand)', color: 'var(--ink)' }}
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </header>
       )}
 
       {/* Main Content */}
-      <main className={`flex-1 lg:pl-64 ${isWorkspace ? 'pb-16 lg:pb-0' : 'pb-24 lg:pb-8'}`}>
+      <main
+        className={`flex-1 lg:pl-64 ${isWorkspace ? 'pb-[calc(4.75rem+env(safe-area-inset-bottom))] lg:pb-0' : 'pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:pb-8'}`}
+      >
         {children}
       </main>
 
-      {/* Mobile Floating Bottom Nav Dock */}
+      {/* Mobile Floating Bottom Nav Dock (5 tabs optimized for iPhone 13 390px) */}
       <nav
         aria-label="Navigasi mobile"
-        className="lg:hidden fixed bottom-3 left-3 right-3 z-30 rounded-2xl p-1.5 flex items-center justify-around border"
+        className="lg:hidden fixed left-3 right-3 z-30 rounded-2xl p-1 flex items-center justify-around border"
         style={{
+          bottom: 'max(0.65rem, env(safe-area-inset-bottom))',
           backgroundColor: isWorkspace ? 'var(--surface-elevated)' : 'var(--surface-white)',
           borderColor: isWorkspace ? 'var(--ws-border)' : '#cbd5e1',
           boxShadow: '0 8px 16px -2px rgba(15, 23, 42, 0.28), 0 4px 6px -2px rgba(15, 23, 42, 0.18)',
         }}
       >
-        {NAV_ITEMS.map((item) => {
+        {MOBILE_NAV_ITEMS.map((item) => {
           const Icon = item.icon
-          const active = activeTab === item.id
+          const active = item.matches.includes(activeTab)
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => onNavigate(item.id)}
-              className="flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-2 rounded-xl text-[11px] font-bold cursor-pointer min-h-[44px]"
+              className="flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl text-[11px] font-bold cursor-pointer min-h-[46px]"
               style={
                 active
                   ? {
@@ -190,7 +226,7 @@ export function Layout({
               }
             >
               <Icon className="w-4 h-4" />
-              <span className="truncate max-w-full">{item.label.split(' ')[0]}</span>
+              <span className="truncate max-w-full">{item.shortLabel}</span>
             </button>
           )
         })}

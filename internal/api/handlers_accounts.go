@@ -360,6 +360,14 @@ func (s *Server) handleWorkspaceDebug(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.browserMgr.DebugStatus(r.Context()))
 }
 
+type workspaceStartRequest struct {
+	Viewport string `json:"viewport"`
+}
+
+type workspaceViewportRequest struct {
+	Viewport string `json:"viewport"`
+}
+
 func (s *Server) handleWorkspaceStart(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	rec, err := s.store.GetAccount(r.Context(), id)
@@ -372,14 +380,32 @@ func (s *Server) handleWorkspaceStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var req workspaceStartRequest
+	_ = decodeJSONBody(r, &req)
+
 	_ = s.store.RecordOpen(r.Context(), id)
-	if err := s.browserMgr.OpenWorkspace(r.Context(), *rec); err != nil {
+	if err := s.browserMgr.OpenWorkspace(r.Context(), *rec, req.Viewport); err != nil {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"browser_status": s.browserMgr.Capabilities(),
 		"vnc_url":        "/vnc-static/vnc.html?autoconnect=true&resize=scale&reconnect=true&show_dot=true&path=api/workspace/vnc",
+	})
+}
+
+func (s *Server) handleWorkspaceViewport(w http.ResponseWriter, r *http.Request) {
+	var req workspaceViewportRequest
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "Payload viewport tidak valid")
+		return
+	}
+	if err := s.browserMgr.SetViewportMode(r.Context(), req.Viewport); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"browser_status": s.browserMgr.Capabilities(),
 	})
 }
 

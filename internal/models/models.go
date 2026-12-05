@@ -125,6 +125,7 @@ type BrowserStatus struct {
 	ActiveSinceEpochMs int64  `json:"active_since_epoch_ms"`
 	HeadlessSyncing    bool   `json:"headless_syncing"`
 	TotalProfileBytes  int64  `json:"total_profile_bytes"`
+	ViewportMode       string `json:"viewport_mode"`
 }
 
 // WorkspaceDebugStatus exposes live Xvfb/VNC/Chromium/CDP diagnostics.
@@ -135,9 +136,81 @@ type WorkspaceDebugStatus struct {
 	VNCPortOpen     bool   `json:"vnc_port_open"`
 	ChromiumRunning bool   `json:"chromium_running"`
 	CDPConnected    bool   `json:"cdp_connected"`
+	ViewportMode    string `json:"viewport_mode"`
 	CurrentURL      string `json:"current_url"`
 	PageTitle       string `json:"page_title"`
 	LastError       string `json:"last_error"`
+}
+
+// RouterConfig configures 9Router-style multi-account routing and failover.
+type RouterConfig struct {
+	Strategy             string `json:"strategy"` // "smart_quota" | "round_robin" | "fill_first"
+	AutoFailover         bool   `json:"auto_failover"`
+	MaxFailoverAttempts  int    `json:"max_failover_attempts"`
+	PromptTimeoutSeconds int    `json:"prompt_timeout_seconds"`
+}
+
+// RouterAPIKey holds masked metadata for a /v1/* gateway API key (never exposes KeyHash).
+type RouterAPIKey struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	KeyPrefix    string `json:"key_prefix"`
+	Active       bool   `json:"active"`
+	RequestCount int64  `json:"request_count"`
+	LastUsedAt   int64  `json:"last_used_at"`
+	CreatedAt    int64  `json:"created_at"`
+}
+
+// RouterLog captures each /v1/* or Chat/Agent prompt execution and failover count.
+type RouterLog struct {
+	ID            int64  `json:"id"`
+	APIKeyName    string `json:"api_key_name"`
+	Model         string `json:"model"`
+	Protocol      string `json:"protocol"` // "openai" | "anthropic" | "chat" | "agent" | "test"
+	AccountID     string `json:"account_id"`
+	AccountLabel  string `json:"account_label"`
+	Status        string `json:"status"` // "OK" | "ERROR"
+	FailoverCount int    `json:"failover_count"`
+	PromptChars   int    `json:"prompt_chars"`
+	ResponseChars int    `json:"response_chars"`
+	LatencyMs     int64  `json:"latency_ms"`
+	ErrorMsg      string `json:"error_msg"`
+	CreatedAt     int64  `json:"created_at"`
+}
+
+// ChatThread represents a conversation in Chat & Agent Studio.
+type ChatThread struct {
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	Mode      string `json:"mode"` // "chat" | "agent"
+	Model     string `json:"model"`
+	CreatedAt int64  `json:"created_at"`
+	UpdatedAt int64  `json:"updated_at"`
+}
+
+// AgentStep records one autonomous phase inside Agent Mode.
+type AgentStep struct {
+	Step         int    `json:"step"`
+	Title        string `json:"title"`
+	Status       string `json:"status"` // "running" | "done" | "error"
+	AccountLabel string `json:"account_label,omitempty"`
+	Output       string `json:"output,omitempty"`
+	LatencyMs    int64  `json:"latency_ms,omitempty"`
+}
+
+// ChatMessage represents a persisted message inside a ChatThread.
+type ChatMessage struct {
+	ID             int64       `json:"id"`
+	ThreadID       string      `json:"thread_id"`
+	Role           string      `json:"role"` // "user" | "assistant" | "system"
+	Content        string      `json:"content"`
+	AccountID      string      `json:"account_id,omitempty"`
+	AccountLabel   string      `json:"account_label,omitempty"`
+	Model          string      `json:"model,omitempty"`
+	FailoverCount  int         `json:"failover_count"`
+	LatencyMs      int64       `json:"latency_ms"`
+	AgentSteps     []AgentStep `json:"agent_steps,omitempty"`
+	CreatedAt      int64       `json:"created_at"`
 }
 
 // MuseProbeResult captures live HTTPS reachability & latency to https://muse.ai.
